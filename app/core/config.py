@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     app_name: str = "Ticketing API"
     booking_expire_minutes: int = 15
     database_url: str
+    test_database_url: str
     jwt_algorithm: str
     jwt_secret: str
     access_token_expiration_minutes: int

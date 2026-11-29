@@ -62,8 +62,8 @@ async def update_tier(
         )
 
     for field, value in payload.model_dump(exclude_unset=True).items():
-        if field == tier.name:
-            field = field.capitalize()
+        if field == "name" and value is not None:
+            value = value.capitalize()
         setattr(tier, field, value)
 
     try:

@@ -21,6 +21,7 @@ class BookingListParams(ListParamsSchema):
 class BookingResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    id: UUID
     user_id: UUID
     tier_id: int
     qty: int

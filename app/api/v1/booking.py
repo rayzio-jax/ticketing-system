@@ -38,7 +38,9 @@ async def create_booking(
     payload: BookingRequest,
     current_user: CurrentUser,
     db: DbSession,
-    idem_key: Annotated[str, Header(min_length=8, max_length=255)],
+    idem_key: Annotated[
+        str, Header(alias="Idempotency-Key", min_length=8, max_length=255)
+    ],
 ):
     """Reserve tickets from a tier. Requires a logged-in user.
 

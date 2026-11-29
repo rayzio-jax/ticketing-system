@@ -3,10 +3,11 @@ import json
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import ValidationError
 from sqlalchemy import Select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
+
+from app.core.exceptions import ValidationError
 
 
 def encode_cursor(sort_value: datetime, row_id: UUID) -> str:

@@ -1,13 +1,18 @@
+import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.models import Booking, Event, TicketTier, User
 from app.models.booking import BookingStatus
+from app.models.event import EventStatus
+from app.schemas.booking import BookingRequest
+from app.services import booking_service
 
 
 def _booking_payload(tier_id: int, qty: int = 2) -> dict[str, int]:
@@ -341,3 +346,82 @@ async def test_list_bookings_filters_to_current_user_and_status(
     assert response.status_code == 200
     assert len(response.json()["data"]) == 1
     assert response.json()["data"][0]["id"] == str(bookings[0].id)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_bookings_never_exceed_tier_quota(
+    engine: AsyncEngine,
+) -> None:
+    Session = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with Session() as setup_session:
+        event = Event(
+            name="Concurrent Booking Event",
+            venue="Test Arena",
+            status=EventStatus.PUBLISHED,
+            start_at=datetime.now(UTC) + timedelta(days=30),
+        )
+        setup_session.add(event)
+        await setup_session.flush()
+
+        tier = TicketTier(
+            event_id=event.id,
+            name="Limited",
+            price=100_000,
+            quota=10,
+            sold=0,
+        )
+        setup_session.add(tier)
+        await setup_session.flush()
+
+        users = [
+            User(
+                email=f"concurrent-user-{index}@example.com",
+                password_hash="unused",
+            )
+            for index in range(20)
+        ]
+        setup_session.add_all(users)
+        await setup_session.commit()
+        event_id = event.id
+        tier_id = tier.id
+        user_ids = [user.id for user in users]
+
+    async def create_concurrently(index: int):
+        async with Session() as db:
+            user = await db.get(User, user_ids[index])
+            assert user is not None
+            try:
+                return await booking_service.create_booking(
+                    db,
+                    user,
+                    f"concurrent-booking-{index}",
+                    BookingRequest(tier_id=tier_id, qty=1),
+                )
+            except Exception as exc:
+                return exc
+
+    results = await asyncio.gather(*(create_concurrently(index) for index in range(20)))
+    successes = [result for result in results if isinstance(result, Booking)]
+    failures = [result for result in results if not isinstance(result, Booking)]
+
+    async with Session() as verify_session:
+        final_tier = await verify_session.get(TicketTier, tier_id)
+        assert final_tier is not None
+        booking_count = await verify_session.scalar(
+            select(func.count()).select_from(Booking).where(Booking.tier_id == tier_id)
+        )
+
+        assert len(successes) == 10
+        assert len(failures) == 10
+        assert booking_count == 10
+        assert final_tier.sold == 10
+
+    async with Session() as cleanup_session:
+        await cleanup_session.execute(delete(Booking).where(Booking.tier_id == tier_id))
+        await cleanup_session.execute(
+            delete(TicketTier).where(TicketTier.id == tier_id)
+        )
+        await cleanup_session.execute(delete(Event).where(Event.id == event_id))
+        await cleanup_session.execute(delete(User).where(User.id.in_(user_ids)))
+        await cleanup_session.commit()

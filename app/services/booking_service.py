@@ -58,7 +58,9 @@ async def create_booking(
     if pending is not None:
         raise ConflictError("There is an existing booking in pending")
 
-    tier = await db.get(TicketTier, payload.tier_id)
+    tier = await db.scalar(
+        select(TicketTier).where(TicketTier.id == payload.tier_id).with_for_update()
+    )
     if tier is None:
         raise NotFoundError("Ticket is not found")
 

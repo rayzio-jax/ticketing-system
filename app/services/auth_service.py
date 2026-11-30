@@ -28,6 +28,7 @@ from app.schemas.auth import (
 
 
 def _normalize_email(email: str) -> str:
+    """Normalize email input before lookup or account creation."""
     return email.strip().lower()
 
 

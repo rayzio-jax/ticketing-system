@@ -14,6 +14,7 @@ from app.schemas.event import EventCreate, EventListParams, EventUpdate
 
 
 async def create_event(db: AsyncSession, payload: EventCreate) -> Event:
+    """Create a new event in draft status after validating its start time."""
     if payload.start_at <= datetime.now(UTC):
         raise ValidationError("Event start time must be ahead of now")
 
@@ -31,6 +32,7 @@ async def create_event(db: AsyncSession, payload: EventCreate) -> Event:
 async def read_event_detail(
     db: AsyncSession, event_id: UUID, include_draft: bool = False
 ) -> Event:
+    """Return an event and its tiers, optionally including draft events."""
     event = await db.scalar(
         select(Event).options(selectinload(Event.tiers)).where(Event.id == event_id)
     )
@@ -42,6 +44,7 @@ async def read_event_detail(
 async def read_all_public_events(
     db: AsyncSession, params: EventListParams
 ) -> tuple[list[Event], str | None]:
+    """Return published events in a cursor-paginated public listing."""
     stmt = select(Event).where(Event.status.in_([EventStatus.PUBLISHED]))
     return await paginate(
         db,
@@ -55,6 +58,7 @@ async def read_all_public_events(
 
 
 async def update_event(db: AsyncSession, event_id: UUID, payload: EventUpdate) -> Event:
+    """Apply allowed partial updates to an event and enforce status transitions."""
     event = await db.get(Event, event_id)
     if event is None:
         raise NotFoundError("Event is not found")

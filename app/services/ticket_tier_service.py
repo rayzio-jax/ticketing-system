@@ -13,6 +13,7 @@ from app.schemas.ticket_tier import TierCreate, TierUpdate
 async def create_tier(
     db: AsyncSession, event_id: UUID, payload: TierCreate
 ) -> TicketTier:
+    """Create a named ticket tier for an event that is still editable."""
     event = await db.get(Event, event_id)
     if event is None:
         raise NotFoundError("Event is not found")
@@ -41,6 +42,7 @@ async def create_tier(
 async def update_tier(
     db: AsyncSession, event_id: UUID, tier_id: int, payload: TierUpdate
 ) -> TicketTier:
+    """Apply partial updates to a tier while protecting quota and event state."""
     event = await db.get(Event, event_id)
     if event is None:
         raise NotFoundError("Event is not found")
@@ -80,6 +82,7 @@ async def update_tier(
 async def read_tier(
     db: AsyncSession, event_id: UUID, tier_id: int, include_draft: bool
 ) -> TicketTier:
+    """Return a tier for an event, hiding draft events from public users."""
     event = await db.get(Event, event_id)
     if event is None or (event.status == EventStatus.DRAFT and not include_draft):
         raise NotFoundError("Event is not found")

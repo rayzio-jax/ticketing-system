@@ -22,9 +22,11 @@ from app.core.logging import setup_logging
 from app.db.session import engine
 from app.tasks.expiry import run_expiry
 
+# Define the logger
 logger = logging.getLogger(__name__)
 
 
+# Log whether a scheduled job completed, failed, or was missed.
 def log_scheduler_event(e: JobExecutionEvent) -> None:
     if e.code == EVENT_JOB_EXECUTED:
         logger.info(
@@ -47,11 +49,18 @@ def log_scheduler_event(e: JobExecutionEvent) -> None:
         )
 
 
+# Configure application logging before initializing the app.
 setup_logging()
 
 
+# Start the expiry scheduler and clean up resources when the app shuts down.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Run the booking-expiry scheduler during the app's lifetime.
+
+    Starts a job that expires unpaid bookings every minute. On shutdown,
+    stop the scheduler and dispose of the database engine.
+    """
     scheduler = AsyncIOScheduler()
     scheduler.add_job(
         run_expiry,
@@ -77,6 +86,7 @@ async def lifespan(app: FastAPI):
         await engine.dispose()
 
 
+# Create the FastAPI app with its metadata and lifecycle handler.
 app = FastAPI(
     title=settings.app_name,
     description="Simple ticketing system API",
@@ -85,6 +95,7 @@ app = FastAPI(
 )
 
 
+# Convert application errors into the standard API error response.
 @app.exception_handler(AppError)
 async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
     return JSONResponse(
@@ -93,6 +104,7 @@ async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
     )
 
 
+# Return request validation errors in the API's standard error format.
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(
     _request: Request, exc: RequestValidationError
@@ -116,11 +128,13 @@ async def validation_error_handler(
     )
 
 
+# Serve a simple welcome message at the API root.
 @app.get("/", tags=["root"])
 async def root():
     return {"message": "Welcome to ticketing system"}
 
 
+# Check that the database connection can execute a basic query.
 @app.get("/health", tags=["health"])
 async def health(db: DbSession):
     await db.execute(text("SELECT 1"))

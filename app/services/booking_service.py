@@ -15,6 +15,7 @@ from app.schemas.booking import BookingListParams, BookingRequest
 
 
 async def _find_duplicate_booking(db: AsyncSession, user_id: UUID, idem_key: str):
+    """Find the booking created for this user and idempotency key."""
     return await db.scalar(
         select(Booking).where(Booking.user_id == user_id, Booking.idem_key == idem_key)
     )
@@ -23,6 +24,7 @@ async def _find_duplicate_booking(db: AsyncSession, user_id: UUID, idem_key: str
 async def _find_pending_booking(
     db: AsyncSession, user_id: UUID, tier_id: int
 ) -> Booking | None:
+    """Find an active pending booking for the same user and ticket tier."""
     return await db.scalar(
         select(Booking).where(
             Booking.user_id == user_id,
@@ -34,6 +36,7 @@ async def _find_pending_booking(
 
 
 def _ensure_same_request(payload: BookingRequest, booking: Booking):
+    """Reject an idempotency key reused with a different booking request."""
     if booking.tier_id != payload.tier_id or booking.qty != payload.qty:
         raise ConflictError("Idempotency key was already used with a different request")
 
@@ -41,6 +44,11 @@ def _ensure_same_request(payload: BookingRequest, booking: Booking):
 async def create_booking(
     db: AsyncSession, user: User, idem_key: str, payload: BookingRequest
 ) -> Booking:
+    """Create a ticket reservation or replay an existing idempotent request.
+
+    The booking is pending and reserves the requested quantity until payment
+    or expiry.
+    """
     existing = await _find_duplicate_booking(db, user.id, idem_key)
     if existing is not None:
         _ensure_same_request(payload, existing)
@@ -90,6 +98,7 @@ async def create_booking(
 async def list_user_bookings(
     db: AsyncSession, user: User, params: BookingListParams
 ) -> tuple[list[Booking], str | None]:
+    """List bookings owned by the user with optional status filtering and pagination."""
     stmt = select(Booking).where(Booking.user_id == user.id)
     if params.status is not None:
         stmt = stmt.where(Booking.status == params.status)
@@ -107,6 +116,11 @@ async def list_user_bookings(
 async def cancel_booking(
     db: AsyncSession, booking_id: UUID, owner_id: UUID | None
 ) -> Booking:
+    """Cancel a pending booking and atomically release its reserved tickets.
+
+    owner_id limits cancellation to the user's own booking. Passing None
+    allows cancellation by an authorized admin.
+    """
     conditions = [Booking.id == booking_id]
     if owner_id is not None:
         conditions.append(Booking.user_id == owner_id)

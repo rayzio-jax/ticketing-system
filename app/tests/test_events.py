@@ -1,18 +1,17 @@
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, User
+from app.models import Event
 from app.models.event import EventStatus
 
 
 @pytest.mark.asyncio
 async def test_create_event_requires_admin(
-    client: AsyncClient, customer: User, auth_headers: Callable[[UUID], dict[str, str]]
+    client: AsyncClient, customer_headers
 ) -> None:
     payload = {
         "name": "New Concert",
@@ -22,7 +21,7 @@ async def test_create_event_requires_admin(
 
     anonymous = await client.post("/api/v1/events", json=payload)
     customer_response = await client.post(
-        "/api/v1/events", json=payload, headers=auth_headers(customer.id)
+        "/api/v1/events", json=payload, headers=customer_headers
     )
 
     assert anonymous.status_code == 401
@@ -30,9 +29,7 @@ async def test_create_event_requires_admin(
 
 
 @pytest.mark.asyncio
-async def test_admin_can_create_event(
-    client: AsyncClient, admin: User, auth_headers: Callable[[UUID], dict[str, str]]
-) -> None:
+async def test_admin_can_create_event(client: AsyncClient, admin_headers) -> None:
     response = await client.post(
         "/api/v1/events",
         json={
@@ -40,7 +37,7 @@ async def test_admin_can_create_event(
             "venue": "Main Hall",
             "start_at": (datetime.now(UTC) + timedelta(days=10)).isoformat(),
         },
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
 
     assert response.status_code == 201
@@ -50,7 +47,7 @@ async def test_admin_can_create_event(
 
 @pytest.mark.asyncio
 async def test_create_event_rejects_past_start_time(
-    client: AsyncClient, admin: User, auth_headers: Callable[[UUID], dict[str, str]]
+    client: AsyncClient, admin_headers
 ) -> None:
     response = await client.post(
         "/api/v1/events",
@@ -59,7 +56,7 @@ async def test_create_event_rejects_past_start_time(
             "venue": "Main Hall",
             "start_at": (datetime.now(UTC) - timedelta(days=1)).isoformat(),
         },
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
 
     assert response.status_code == 422
@@ -67,15 +64,12 @@ async def test_create_event_rejects_past_start_time(
 
 @pytest.mark.asyncio
 async def test_public_cannot_read_draft_event(
-    client: AsyncClient,
-    draft_event: Event,
-    admin: User,
-    auth_headers: Callable[[UUID], dict[str, str]],
+    client: AsyncClient, draft_event: Event, admin_headers
 ) -> None:
     public_response = await client.get(f"/api/v1/events/{draft_event.id}")
     admin_response = await client.get(
         f"/api/v1/events/{draft_event.id}",
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
 
     assert public_response.status_code == 404
@@ -101,7 +95,7 @@ async def test_list_events_uses_cursor_pagination(
     db_session.add_all(events)
     await db_session.flush()
 
-    first_page = await client.get("/api/v1/events?limit=2&order=asc")
+    first_page = await client.get("/api/v1/events", params={"limit": 2, "order": "asc"})
     cursor = first_page.json()["next_cursor"]
     second_page = await client.get(
         "/api/v1/events", params={"limit": 2, "order": "asc", "cursor": cursor}
@@ -110,6 +104,7 @@ async def test_list_events_uses_cursor_pagination(
     assert first_page.status_code == 200
     assert len(first_page.json()["data"]) == 2
     assert cursor is not None
+    assert first_page.json()["next_cursor"] is not None
     assert second_page.status_code == 200
     assert len(second_page.json()["data"]) == 1
     assert second_page.json()["next_cursor"] is None
@@ -128,26 +123,22 @@ async def test_list_events_rejects_invalid_cursor(client: AsyncClient) -> None:
 
 @pytest.mark.asyncio
 async def test_update_event_enforces_valid_status_transitions(
-    client: AsyncClient,
-    draft_event: Event,
-    admin: User,
-    auth_headers: Callable[[UUID], dict[str, str]],
+    client: AsyncClient, draft_event: Event, admin_headers
 ) -> None:
-    headers = auth_headers(admin.id)
     publish_response = await client.patch(
         f"/api/v1/events/{draft_event.id}",
         json={"status": "published"},
-        headers=headers,
+        headers=admin_headers,
     )
     end_response = await client.patch(
         f"/api/v1/events/{draft_event.id}",
         json={"status": "ended"},
-        headers=headers,
+        headers=admin_headers,
     )
     invalid_transition = await client.patch(
         f"/api/v1/events/{draft_event.id}",
         json={"status": "published"},
-        headers=headers,
+        headers=admin_headers,
     )
 
     assert publish_response.status_code == 200
@@ -159,15 +150,10 @@ async def test_update_event_enforces_valid_status_transitions(
 
 @pytest.mark.asyncio
 async def test_event_update_rejects_null_fields(
-    client: AsyncClient,
-    draft_event: Event,
-    admin: User,
-    auth_headers: Callable[[UUID], dict[str, str]],
+    client: AsyncClient, draft_event: Event, admin_headers
 ) -> None:
     response = await client.patch(
-        f"/api/v1/events/{draft_event.id}",
-        json={"name": None},
-        headers=auth_headers(admin.id),
+        f"/api/v1/events/{draft_event.id}", json={"name": None}, headers=admin_headers
     )
 
     assert response.status_code == 422

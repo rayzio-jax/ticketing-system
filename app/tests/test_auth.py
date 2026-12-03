@@ -100,7 +100,7 @@ async def test_refresh_token_and_get_current_user(
 
 @pytest.mark.asyncio
 async def test_refresh_rejects_access_token(
-    client: AsyncClient, customer_headers: dict[str, str]
+    client: AsyncClient, customer_headers
 ) -> None:
     access_token = customer_headers["Authorization"].removeprefix("Bearer ")
 

@@ -1,21 +1,20 @@
-from collections.abc import Callable
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Event, TicketTier, User
+from app.models import Event, TicketTier
 
 
 @pytest.mark.asyncio
 async def test_create_tier_requires_admin(
-    client: AsyncClient, customer: User, published_event: Event, auth_headers
+    client: AsyncClient, published_event: Event, customer_headers
 ) -> None:
     response = await client.post(
         f"/api/v1/events/{published_event.id}/tiers",
         json={"name": "Balcony", "price": 50_000, "quota": 20},
-        headers=auth_headers(customer.id),
+        headers=customer_headers,
     )
 
     assert response.status_code == 403
@@ -23,12 +22,12 @@ async def test_create_tier_requires_admin(
 
 @pytest.mark.asyncio
 async def test_admin_can_create_tier(
-    client: AsyncClient, admin: User, published_event: Event, auth_headers
+    client: AsyncClient, published_event: Event, admin_headers
 ) -> None:
     response = await client.post(
         f"/api/v1/events/{published_event.id}/tiers",
         json={"name": "balcony", "price": 50_000, "quota": 20},
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
 
     assert response.status_code == 201
@@ -39,16 +38,15 @@ async def test_admin_can_create_tier(
 
 @pytest.mark.asyncio
 async def test_duplicate_tier_name_is_conflict(
+    _ticket_tier: TicketTier,
     client: AsyncClient,
-    admin: User,
     published_event: Event,
-    ticket_tier: TicketTier,
-    auth_headers,
+    admin_headers,
 ) -> None:
     response = await client.post(
         f"/api/v1/events/{published_event.id}/tiers",
         json={"name": "standard", "price": 120_000, "quota": 20},
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
 
     assert response.status_code == 409
@@ -56,16 +54,12 @@ async def test_duplicate_tier_name_is_conflict(
 
 @pytest.mark.asyncio
 async def test_update_tier_and_preserve_name_normalization(
-    client: AsyncClient,
-    admin: User,
-    published_event: Event,
-    ticket_tier: TicketTier,
-    auth_headers: Callable[[UUID], dict[str, str]],
+    client: AsyncClient, published_event: Event, ticket_tier: TicketTier, admin_headers
 ) -> None:
     response = await client.patch(
         f"/api/v1/events/{published_event.id}/tiers/{ticket_tier.id}",
         json={"name": "premium", "price": 150_000},
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
 
     assert response.status_code == 200
@@ -77,10 +71,9 @@ async def test_update_tier_and_preserve_name_normalization(
 async def test_cannot_reduce_quota_below_sold(
     client: AsyncClient,
     db_session: AsyncSession,
-    admin: User,
     published_event: Event,
     ticket_tier: TicketTier,
-    auth_headers: Callable[[UUID], dict[str, str]],
+    admin_headers,
 ) -> None:
     ticket_tier.sold = 3
     await db_session.flush()
@@ -88,7 +81,7 @@ async def test_cannot_reduce_quota_below_sold(
     response = await client.patch(
         f"/api/v1/events/{published_event.id}/tiers/{ticket_tier.id}",
         json={"quota": 2},
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
 
     assert response.status_code == 409
@@ -96,16 +89,12 @@ async def test_cannot_reduce_quota_below_sold(
 
 @pytest.mark.asyncio
 async def test_tier_must_belong_to_event(
-    client: AsyncClient,
-    admin: User,
-    published_event: Event,
-    ticket_tier: TicketTier,
-    auth_headers: Callable[[UUID], dict[str, str]],
+    _published_event: Event, client: AsyncClient, ticket_tier: TicketTier, admin_headers
 ) -> None:
     response = await client.patch(
         f"/api/v1/events/{uuid4()}/tiers/{ticket_tier.id}",
         json={"price": 1},
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
 
     assert response.status_code == 404
@@ -113,10 +102,7 @@ async def test_tier_must_belong_to_event(
 
 @pytest.mark.asyncio
 async def test_public_cannot_read_tier_of_draft_event(
-    client: AsyncClient,
-    admin: User,
-    draft_event: Event,
-    auth_headers: Callable[[UUID], dict[str, str]],
+    client: AsyncClient, draft_event: Event, admin_headers
 ) -> None:
     tier = TicketTier(
         event_id=draft_event.id,
@@ -128,7 +114,7 @@ async def test_public_cannot_read_tier_of_draft_event(
     created = await client.post(
         f"/api/v1/events/{draft_event.id}/tiers",
         json={"name": tier.name, "price": tier.price, "quota": tier.quota},
-        headers=auth_headers(admin.id),
+        headers=admin_headers,
     )
     tier_id = created.json()["id"]
 
@@ -136,8 +122,7 @@ async def test_public_cannot_read_tier_of_draft_event(
         f"/api/v1/events/{draft_event.id}/tiers/{tier_id}"
     )
     admin_response = await client.get(
-        f"/api/v1/events/{draft_event.id}/tiers/{tier_id}",
-        headers=auth_headers(admin.id),
+        f"/api/v1/events/{draft_event.id}/tiers/{tier_id}", headers=admin_headers
     )
 
     assert public_response.status_code == 404

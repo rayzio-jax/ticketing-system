@@ -206,6 +206,7 @@ async def ticket_tier(
 
 
 # Auth helpers
+@pytest.fixture
 def auth_headers() -> Callable[[UUID], dict[str, str]]:
     def make_headers(user_id: UUID) -> dict[str, str]:
         return {"Authorization": f"Bearer {create_access_token(user_id)}"}

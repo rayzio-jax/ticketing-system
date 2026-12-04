@@ -38,7 +38,7 @@ async def test_admin_can_create_tier(
 
 @pytest.mark.asyncio
 async def test_duplicate_tier_name_is_conflict(
-    _ticket_tier: TicketTier,
+    ticket_tier: TicketTier,
     client: AsyncClient,
     published_event: Event,
     admin_headers,
@@ -89,7 +89,7 @@ async def test_cannot_reduce_quota_below_sold(
 
 @pytest.mark.asyncio
 async def test_tier_must_belong_to_event(
-    _published_event: Event, client: AsyncClient, ticket_tier: TicketTier, admin_headers
+    published_event: Event, client: AsyncClient, ticket_tier: TicketTier, admin_headers
 ) -> None:
     response = await client.patch(
         f"/api/v1/events/{uuid4()}/tiers/{ticket_tier.id}",

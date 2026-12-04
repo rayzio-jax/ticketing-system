@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -15,69 +16,56 @@ async def test_expire_bookings_releases_reserved_tickets(
     customer: User,
     published_event: Event,
     ticket_tier: TicketTier,
+    make_user: Callable[..., Awaitable[User]],
+    make_tier: Callable[..., Awaitable[TicketTier]],
+    make_booking: Callable[..., Awaitable[Booking]],
 ) -> None:
-    second_tier = TicketTier(
-        event_id=published_event.id,
+    second_tier = await make_tier(
+        published_event,
         name="Balcony",
         price=120_000,
         quota=10,
-        sold=1,
     )
-    ticket_tier.sold = 5
-    db_session.add(second_tier)
     other_users = [
-        User(email=f"expiry-user-{index}@example.com", password_hash="unused")
+        await make_user(email=f"expiry-user-{index}@example.com")
         for index in range(3)
     ]
-    db_session.add_all(other_users)
-    await db_session.flush()
+    now = datetime.now(UTC)
     bookings = [
-        Booking(
-            user_id=customer.id,
-            tier_id=ticket_tier.id,
+        await make_booking(
+            customer,
+            ticket_tier,
             qty=2,
-            total_amount=200_000,
-            status=BookingStatus.PENDING,
-            expires_at=datetime.now(UTC) - timedelta(minutes=5),
+            expires_at=now - timedelta(minutes=5),
             idem_key="expired-booking-1",
         ),
-        Booking(
-            user_id=other_users[0].id,
-            tier_id=ticket_tier.id,
+        await make_booking(
+            other_users[0],
+            ticket_tier,
             qty=3,
-            total_amount=300_000,
-            status=BookingStatus.PENDING,
-            expires_at=datetime.now(UTC) - timedelta(minutes=1),
+            expires_at=now - timedelta(minutes=1),
             idem_key="expired-booking-2",
         ),
-        Booking(
-            user_id=other_users[1].id,
-            tier_id=second_tier.id,
-            qty=1,
-            total_amount=120_000,
-            status=BookingStatus.PENDING,
-            expires_at=datetime.now(UTC) - timedelta(seconds=1),
+        await make_booking(
+            other_users[1],
+            second_tier,
+            expires_at=now - timedelta(seconds=1),
             idem_key="expired-booking-3",
         ),
-        Booking(
-            user_id=other_users[2].id,
-            tier_id=ticket_tier.id,
-            qty=1,
-            total_amount=100_000,
-            status=BookingStatus.PENDING,
-            expires_at=datetime.now(UTC) + timedelta(minutes=10),
+        await make_booking(
+            other_users[2],
+            ticket_tier,
+            expires_at=now + timedelta(minutes=10),
             idem_key="active-booking",
         ),
     ]
-    db_session.add_all(bookings)
-    await db_session.flush()
 
     expired_count = await expire_bookings(db_session)
 
     assert expired_count == 3
     await db_session.refresh(ticket_tier)
     await db_session.refresh(second_tier)
-    assert ticket_tier.sold == 0
+    assert ticket_tier.sold == 1
     assert second_tier.sold == 0
 
     statuses = (
@@ -96,19 +84,14 @@ async def test_expire_bookings_returns_zero_when_none_are_due(
     db_session: AsyncSession,
     customer: User,
     ticket_tier: TicketTier,
+    make_booking: Callable[..., Awaitable[Booking]],
 ) -> None:
-    booking = Booking(
-        user_id=customer.id,
-        tier_id=ticket_tier.id,
-        qty=1,
-        total_amount=ticket_tier.price,
-        status=BookingStatus.PENDING,
+    booking = await make_booking(
+        customer,
+        ticket_tier,
         expires_at=datetime.now(UTC) + timedelta(minutes=10),
         idem_key="still-active-booking",
     )
-    ticket_tier.sold = 1
-    db_session.add(booking)
-    await db_session.flush()
 
     expired_count = await expire_bookings(db_session)
 

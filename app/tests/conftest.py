@@ -205,6 +205,13 @@ async def ticket_tier(
     return await make_tier(published_event, name="Standard")
 
 
+@pytest_asyncio.fixture
+async def booking(
+    make_booking: Callable[..., Awaitable[Booking]], user: User, tier: TicketTier
+) -> Booking:
+    return await make_booking(customer, ticket_tier)
+
+
 # Auth helpers
 @pytest.fixture
 def auth_headers() -> Callable[[UUID], dict[str, str]]:

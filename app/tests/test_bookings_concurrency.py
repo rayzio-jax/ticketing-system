@@ -13,6 +13,7 @@ from app.models import Booking, Event, TicketTier, User
 QUOTA = 10
 # Send more requests than available tickets to force quota conflicts.
 USERS = 30
+RETRIES = 10
 
 MakeUser = Callable[..., Awaitable[User]]
 MakeEvent = Callable[..., Awaitable[Event]]
@@ -81,3 +82,89 @@ async def test_concurrent_booking_requests_never_exceed_quota(
     assert set(codes) <= {201, 409}, codes
     # With 30 users competing for 10 tickets, exactly 10 bookings must succeed.
     assert codes[201] == booked == sold == QUOTA, codes
+
+
+@pytest.mark.asyncio
+async def test_concurrent_retries_with_same_key_create_one_booking(
+    committed_client: AsyncClient,
+    committed_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: MakeUser,
+    make_committed_event: MakeEvent,
+    make_committed_tier: MakeTier,
+    auth_headers: Callable[[UUID], dict[str, str]],
+) -> None:
+    event = await make_committed_event()
+    tier = await make_committed_tier(event, quota=QUOTA)
+    user = await make_committed_user()
+    headers = {
+        **auth_headers(user.id),
+        "Idempotency-Key": "concurrent-same-key",
+    }
+
+    results = await asyncio.gather(
+        *(
+            committed_client.post(
+                "/api/v1/bookings",
+                json={"tier_id": tier.id, "qty": 1},
+                headers=headers,
+            )
+            for _ in range(RETRIES)
+        ),
+        return_exceptions=True,
+    )
+    errors = [result for result in results if isinstance(result, Exception)]
+    assert not errors, [repr(error) for error in errors]
+    codes = Counter(
+        result.status_code if isinstance(result, Response) else "error"
+        for result in results
+    )
+    booking_ids = {
+        result.json()["id"]
+        for result in results
+        if isinstance(result, Response) and result.status_code == 201
+    }
+    booked, sold = await _stock_report(committed_session_factory, tier.id)
+
+    assert codes == Counter({201: RETRIES}), codes
+    assert len(booking_ids) == 1
+    assert booked == sold == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_different_keys_create_only_one_pending_booking(
+    committed_client: AsyncClient,
+    committed_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: MakeUser,
+    make_committed_event: MakeEvent,
+    make_committed_tier: MakeTier,
+    auth_headers: Callable[[UUID], dict[str, str]],
+) -> None:
+    event = await make_committed_event()
+    tier = await make_committed_tier(event, quota=QUOTA)
+    user = await make_committed_user()
+    user_headers = auth_headers(user.id)
+
+    results = await asyncio.gather(
+        *(
+            committed_client.post(
+                "/api/v1/bookings",
+                json={"tier_id": tier.id, "qty": 1},
+                headers={
+                    **user_headers,
+                    "Idempotency-Key": f"concurrent-different-key-{index}",
+                },
+            )
+            for index in range(RETRIES)
+        ),
+        return_exceptions=True,
+    )
+    errors = [result for result in results if isinstance(result, Exception)]
+    assert not errors, [repr(error) for error in errors]
+    codes = Counter(
+        result.status_code if isinstance(result, Response) else "error"
+        for result in results
+    )
+    booked, sold = await _stock_report(committed_session_factory, tier.id)
+
+    assert codes == Counter({201: 1, 409: RETRIES - 1}), codes
+    assert booked == sold == 1

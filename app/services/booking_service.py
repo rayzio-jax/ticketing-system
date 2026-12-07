@@ -49,12 +49,13 @@ async def create_booking(
     The booking is pending and reserves the requested quantity until payment
     or expiry.
     """
-    existing = await _find_duplicate_booking(db, user.id, idem_key)
+    user_id = user.id
+    existing = await _find_duplicate_booking(db, user_id, idem_key)
     if existing is not None:
         _ensure_same_request(payload, existing)
         return existing
 
-    pending = await _find_pending_booking(db, user.id, payload.tier_id)
+    pending = await _find_pending_booking(db, user_id, payload.tier_id)
     if pending is not None:
         raise ConflictError("There is an existing booking in pending")
 
@@ -73,7 +74,7 @@ async def create_booking(
 
     tier.sold += payload.qty
     booking = Booking(
-        user_id=user.id,
+        user_id=user_id,
         tier_id=tier.id,
         qty=payload.qty,
         total_amount=payload.qty * tier.price,
@@ -86,11 +87,11 @@ async def create_booking(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        existing = await _find_duplicate_booking(db, user.id, idem_key)
+        existing = await _find_duplicate_booking(db, user_id, idem_key)
         if existing is not None:
             _ensure_same_request(payload, existing)
             return existing
-        if await _find_pending_booking(db, user.id, payload.tier_id) is not None:
+        if await _find_pending_booking(db, user_id, payload.tier_id) is not None:
             raise ConflictError("There is an existing booking in pending") from None
         raise
     await db.refresh(booking)

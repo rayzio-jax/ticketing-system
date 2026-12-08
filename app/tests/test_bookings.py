@@ -1,8 +1,10 @@
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Booking, Event, TicketTier, User
 from app.models.booking import BookingStatus
@@ -105,6 +107,39 @@ async def test_different_key_cannot_create_second_pending_booking_for_tier(
 
     assert first.status_code == 201
     assert second.status_code == 409
+    assert ticket_tier.sold == 2
+
+
+@pytest.mark.asyncio
+async def test_booking_expires_stale_pending_booking_before_creating_new_one(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    customer: User,
+    ticket_tier: TicketTier,
+    make_booking: Callable[..., Awaitable[Booking]],
+    customer_headers,
+) -> None:
+    expired_booking = await make_booking(
+        customer,
+        ticket_tier,
+        expires_at=datetime.now(UTC) - timedelta(minutes=1),
+        idem_key="already-expired-booking",
+    )
+
+    response = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-after-expiry",
+        },
+    )
+
+    assert response.status_code == 201
+    await db_session.refresh(expired_booking)
+    await db_session.refresh(ticket_tier)
+    assert expired_booking.status == BookingStatus.EXPIRED
+    assert response.json()["status"] == BookingStatus.PENDING
     assert ticket_tier.sold == 2
 
 

@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +35,32 @@ async def _find_pending_booking(
     )
 
 
+async def _expire_stale_pending_booking(
+    db: AsyncSession, user_id: UUID, tier_id: int
+) -> None:
+    """Expire overdue pending bookings and release their reserved stock."""
+    expired = (
+        await db.execute(
+            update(Booking)
+            .where(
+                Booking.user_id == user_id,
+                Booking.tier_id == tier_id,
+                Booking.status == BookingStatus.PENDING,
+                Booking.expires_at <= func.now(),
+            )
+            .values(status=BookingStatus.EXPIRED)
+            .returning(Booking.tier_id, Booking.qty)
+        )
+    ).all()
+
+    for expired_tier_id, qty in expired:
+        await db.execute(
+            update(TicketTier)
+            .where(TicketTier.id == expired_tier_id)
+            .values(sold=TicketTier.sold - qty)
+        )
+
+
 def _ensure_same_request(payload: BookingRequest, booking: Booking):
     """Reject an idempotency key reused with a different booking request."""
     if booking.tier_id != payload.tier_id or booking.qty != payload.qty:
@@ -55,15 +81,22 @@ async def create_booking(
         _ensure_same_request(payload, existing)
         return existing
 
-    pending = await _find_pending_booking(db, user_id, payload.tier_id)
-    if pending is not None:
-        raise ConflictError("There is an existing booking in pending")
+    await _expire_stale_pending_booking(db, user_id, payload.tier_id)
 
     tier = await db.scalar(
         select(TicketTier).where(TicketTier.id == payload.tier_id).with_for_update()
     )
     if tier is None:
         raise NotFoundError("Ticket is not found")
+
+    # Recheck after acquiring the tier lock to serialize concurrent requests.
+    existing = await _find_duplicate_booking(db, user_id, idem_key)
+    if existing is not None:
+        _ensure_same_request(payload, existing)
+        return existing
+
+    if await _find_pending_booking(db, user_id, payload.tier_id) is not None:
+        raise ConflictError("There is an existing booking in pending")
 
     event = await db.get(Event, tier.event_id)
     if event is None or event.status != EventStatus.PUBLISHED:

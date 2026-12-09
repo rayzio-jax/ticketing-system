@@ -1,11 +1,14 @@
 # tests/conftest.py
+import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool, make_url, text
 from sqlalchemy.ext.asyncio import (
@@ -15,6 +18,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from alembic import command
 from app.api.deps import get_db
 from app.core.config import settings
 from app.core.security import create_access_token, get_password_hash
@@ -28,6 +32,12 @@ TEST_PASSWORD = "test-password-123"
 HASHED_PASSWORD = get_password_hash(TEST_PASSWORD)
 
 
+def _upgrade_test_database() -> None:
+    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    config.attributes["database_url"] = settings.test_database_url
+    command.upgrade(config, "head")
+
+
 @pytest_asyncio.fixture(scope="session")
 async def engine() -> AsyncGenerator[AsyncEngine]:
     url = make_url(settings.test_database_url)
@@ -36,17 +46,19 @@ async def engine() -> AsyncGenerator[AsyncEngine]:
 
     engine = create_async_engine(url, poolclass=NullPool)
 
-    # Start from a clean schema in case a previous run crashed.
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    try:
+        # Reset only the guarded test database before applying migrations.
+        async with engine.begin() as conn:
+            await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+            await conn.execute(text("CREATE SCHEMA public"))
+        await asyncio.to_thread(_upgrade_test_database)
 
-    yield engine
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
+        yield engine
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+            await conn.execute(text("CREATE SCHEMA public"))
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture

@@ -37,28 +37,26 @@ async def _find_pending_booking(
 
 async def _expire_stale_pending_booking(
     db: AsyncSession, user_id: UUID, tier_id: int
-) -> None:
-    """Expire overdue pending bookings and release their reserved stock."""
+) -> int:
+    """Expire overdue pending bookings and return the released ticket quantity."""
     expired = (
-        await db.execute(
-            update(Booking)
-            .where(
-                Booking.user_id == user_id,
-                Booking.tier_id == tier_id,
-                Booking.status == BookingStatus.PENDING,
-                Booking.expires_at <= func.now(),
+        (
+            await db.execute(
+                update(Booking)
+                .where(
+                    Booking.user_id == user_id,
+                    Booking.tier_id == tier_id,
+                    Booking.status == BookingStatus.PENDING,
+                    Booking.expires_at <= func.now(),
+                )
+                .values(status=BookingStatus.EXPIRED)
+                .returning(Booking.qty)
             )
-            .values(status=BookingStatus.EXPIRED)
-            .returning(Booking.tier_id, Booking.qty)
         )
-    ).all()
-
-    for expired_tier_id, qty in expired:
-        await db.execute(
-            update(TicketTier)
-            .where(TicketTier.id == expired_tier_id)
-            .values(sold=TicketTier.sold - qty)
-        )
+        .scalars()
+        .all()
+    )
+    return sum(expired)
 
 
 def _ensure_same_request(payload: BookingRequest, booking: Booking):
@@ -81,8 +79,6 @@ async def create_booking(
         _ensure_same_request(payload, existing)
         return existing
 
-    await _expire_stale_pending_booking(db, user_id, payload.tier_id)
-
     tier = await db.scalar(
         select(TicketTier).where(TicketTier.id == payload.tier_id).with_for_update()
     )
@@ -94,6 +90,12 @@ async def create_booking(
     if existing is not None:
         _ensure_same_request(payload, existing)
         return existing
+
+    # Expire stale pending bookings only after locking TicketTier to preserve
+    # the global lock order (TicketTier before Booking) and avoid deadlocks.
+    released_qty = await _expire_stale_pending_booking(db, user_id, tier.id)
+    if released_qty:
+        tier.sold -= released_qty
 
     if await _find_pending_booking(db, user_id, payload.tier_id) is not None:
         raise ConflictError("There is an existing booking in pending")
@@ -161,6 +163,16 @@ async def cancel_booking(
     if owner_id is not None:
         conditions.append(Booking.user_id == owner_id)
 
+    # Lock the tier before updating the booking to keep lock order consistent
+    # across create_booking, cancel_booking, and expire_bookings.
+    tier_id = await db.scalar(select(Booking.tier_id).where(*conditions))
+    if tier_id is None:
+        raise NotFoundError("Booking not found")
+
+    await db.execute(
+        select(TicketTier.id).where(TicketTier.id == tier_id).with_for_update()
+    )
+
     row = (
         await db.execute(
             update(Booking)
@@ -179,7 +191,7 @@ async def cancel_booking(
             raise NotFoundError("Booking not found")
         raise ConflictError(f"Cannot cancel a booking that is {booking.status}")
 
-    tier_id, qty = row
+    _, qty = row
     await db.execute(
         update(TicketTier)
         .where(TicketTier.id == tier_id)

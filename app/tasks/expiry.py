@@ -1,6 +1,6 @@
 import logging
 
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionLocal
@@ -11,10 +11,37 @@ logger = logging.getLogger(__name__)
 
 
 async def expire_bookings(db: AsyncSession) -> int:
+    # Identify affected tiers without locking first, then lock TicketTier rows
+    # in ascending id order before updating Booking rows to avoid deadlocks.
+    due_tier_ids = (
+        await db.scalars(
+            select(Booking.tier_id)
+            .where(
+                Booking.status == BookingStatus.PENDING,
+                Booking.expires_at < func.now(),
+            )
+            .distinct()
+            .order_by(Booking.tier_id)
+        )
+    ).all()
+
+    if not due_tier_ids:
+        await db.commit()
+        logger.info("No expired booking has resolved")
+        return 0
+
+    await db.execute(
+        select(TicketTier.id)
+        .where(TicketTier.id.in_(due_tier_ids))
+        .order_by(TicketTier.id)
+        .with_for_update()
+    )
+
     expired = (
         await db.execute(
             update(Booking)
             .where(
+                Booking.tier_id.in_(due_tier_ids),
                 Booking.status == BookingStatus.PENDING,
                 Booking.expires_at < func.now(),
             )

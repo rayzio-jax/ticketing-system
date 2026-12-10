@@ -6,11 +6,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import Booking, Event, TicketTier, User
 from app.models.booking import BookingStatus
+from app.models.user import UserRole
 from app.tasks.expiry import expire_bookings
 
 QUOTA = 10
@@ -188,6 +189,31 @@ async def _active_stock_report(
     return int(reserved or 0), int(sold or 0)
 
 
+async def _wait_for_event_lock_waiters(
+    session_factory: async_sessionmaker[AsyncSession], expected: int
+) -> None:
+    """Wait until the expected number of API requests are blocked on an Event row."""
+    deadline = asyncio.get_running_loop().time() + 5
+    query = text(
+        """
+        SELECT count(*)
+        FROM pg_stat_activity
+        WHERE pid <> pg_backend_pid()
+          AND datname = current_database()
+          AND state = 'active'
+          AND wait_event_type = 'Lock'
+          AND query ILIKE '%FROM events%'
+        """
+    )
+    while asyncio.get_running_loop().time() < deadline:
+        async with session_factory() as db:
+            waiting = await db.scalar(query)
+        if waiting >= expected:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"Expected {expected} API requests waiting on Event locks")
+
+
 @pytest.mark.asyncio
 async def test_concurrent_cancellations_release_stock_once(
     committed_client: AsyncClient,
@@ -230,6 +256,58 @@ async def test_concurrent_cancellations_release_stock_once(
 
     assert codes == Counter({200: 1, 409: RETRIES - 1}), codes
     assert reserved == sold == 0
+
+
+@pytest.mark.asyncio
+async def test_booking_waits_for_event_status_update(
+    committed_client: AsyncClient,
+    committed_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: MakeUser,
+    make_committed_event: MakeEvent,
+    make_committed_tier: MakeTier,
+    auth_headers: Callable[[UUID], dict[str, str]],
+) -> None:
+    event = await make_committed_event()
+    tier = await make_committed_tier(event, quota=QUOTA)
+    admin = await make_committed_user(role=UserRole.ADMIN)
+    customer = await make_committed_user()
+
+    async with committed_session_factory() as lock_session:
+        await lock_session.scalar(
+            select(Event).where(Event.id == event.id).with_for_update()
+        )
+
+        update_task = asyncio.create_task(
+            committed_client.patch(
+                f"/api/v1/events/{event.id}",
+                json={"status": "ended"},
+                headers=auth_headers(admin.id),
+            )
+        )
+        await _wait_for_event_lock_waiters(committed_session_factory, 1)
+
+        booking_task = asyncio.create_task(
+            committed_client.post(
+                "/api/v1/bookings",
+                json={"tier_id": tier.id, "qty": 1},
+                headers={
+                    **auth_headers(customer.id),
+                    "Idempotency-Key": "booking-raced-with-event-end",
+                },
+            )
+        )
+        await _wait_for_event_lock_waiters(committed_session_factory, 2)
+        await lock_session.commit()
+
+    update_response, booking_response = await asyncio.gather(
+        update_task, booking_task
+    )
+    booked, sold = await _stock_report(committed_session_factory, tier.id)
+
+    assert update_response.status_code == 200
+    assert update_response.json()["status"] == "ended"
+    assert booking_response.status_code == 404
+    assert booked == sold == 0
 
 
 @pytest.mark.asyncio

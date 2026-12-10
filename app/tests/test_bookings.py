@@ -147,6 +147,30 @@ async def test_booking_expires_stale_pending_booking_before_creating_new_one(
 
 
 @pytest.mark.asyncio
+async def test_booking_rejects_event_that_has_already_started(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    published_event: Event,
+    ticket_tier: TicketTier,
+    customer_headers,
+) -> None:
+    published_event.start_at = datetime.now(UTC) - timedelta(seconds=1)
+    await db_session.flush()
+
+    response = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-event-already-started",
+        },
+    )
+
+    assert response.status_code == 409
+    assert ticket_tier.sold == 0
+
+
+@pytest.mark.asyncio
 async def test_booking_rejects_insufficient_quota(
     client: AsyncClient,
     ticket_tier: TicketTier,

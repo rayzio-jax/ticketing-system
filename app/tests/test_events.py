@@ -46,6 +46,24 @@ async def test_admin_can_create_event(client: AsyncClient, admin_headers) -> Non
 
 
 @pytest.mark.asyncio
+async def test_create_duplicate_event_returns_conflict(
+    client: AsyncClient, admin_headers
+) -> None:
+    payload = {
+        "name": "Duplicate Concert",
+        "venue": "Main Hall",
+        "start_at": (datetime.now(UTC) + timedelta(days=10)).isoformat(),
+    }
+
+    first = await client.post("/api/v1/events", json=payload, headers=admin_headers)
+    duplicate = await client.post("/api/v1/events", json=payload, headers=admin_headers)
+
+    assert first.status_code == 201
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["message"] == "Event already exists"
+
+
+@pytest.mark.asyncio
 async def test_create_event_rejects_past_start_time(
     client: AsyncClient, admin_headers
 ) -> None:
@@ -63,19 +81,26 @@ async def test_create_event_rejects_past_start_time(
 
 
 @pytest.mark.asyncio
-async def test_public_cannot_read_draft_event(
-    client: AsyncClient, draft_event: Event, admin_headers
+@pytest.mark.parametrize("status", list(EventStatus))
+async def test_event_detail_visibility_depends_on_status(
+    client: AsyncClient,
+    status: EventStatus,
+    make_event,
+    admin_headers,
 ) -> None:
-    public_response = await client.get(f"/api/v1/events/{draft_event.id}")
+    event = await make_event(status=status)
+
+    public_response = await client.get(f"/api/v1/events/{event.id}")
     admin_response = await client.get(
-        f"/api/v1/events/{draft_event.id}",
+        f"/api/v1/events/{event.id}",
         headers=admin_headers,
     )
 
-    assert public_response.status_code == 404
+    assert public_response.status_code == (
+        200 if status == EventStatus.PUBLISHED else 404
+    )
     assert admin_response.status_code == 200
-    assert admin_response.json()["id"] == str(draft_event.id)
-    assert admin_response.json()["tiers"] == []
+    assert admin_response.json()["id"] == str(event.id)
 
 
 @pytest.mark.asyncio
@@ -146,6 +171,19 @@ async def test_update_event_enforces_valid_status_transitions(
     assert end_response.status_code == 200
     assert end_response.json()["status"] == "ended"
     assert invalid_transition.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_update_missing_event_returns_not_found(
+    client: AsyncClient, admin_headers
+) -> None:
+    response = await client.patch(
+        f"/api/v1/events/{uuid4()}",
+        json={"name": "Missing Event"},
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 404
 
 
 @pytest.mark.asyncio

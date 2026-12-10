@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from uuid import uuid4
 
 import pytest
@@ -5,6 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Event, TicketTier
+from app.models.event import EventStatus
 
 
 @pytest.mark.asyncio
@@ -50,6 +52,10 @@ async def test_duplicate_tier_name_is_conflict(
     )
 
     assert response.status_code == 409
+    assert (
+        response.json()["error"]["message"]
+        == "A tier with this name already exists for the event"
+    )
 
 
 @pytest.mark.asyncio
@@ -85,6 +91,7 @@ async def test_cannot_reduce_quota_below_sold(
     )
 
     assert response.status_code == 409
+    assert ticket_tier.sold == 3
 
 
 @pytest.mark.asyncio
@@ -101,29 +108,41 @@ async def test_tier_must_belong_to_event(
 
 
 @pytest.mark.asyncio
-async def test_public_cannot_read_tier_of_draft_event(
-    client: AsyncClient, draft_event: Event, admin_headers
+async def test_update_missing_tier_returns_not_found(
+    client: AsyncClient,
+    published_event: Event,
+    ticket_tier: TicketTier,
+    admin_headers,
 ) -> None:
-    tier = TicketTier(
-        event_id=draft_event.id,
-        name="Hidden",
-        price=10_000,
-        quota=5,
-    )
-    # Add it using an admin request, then verify public visibility rules.
-    created = await client.post(
-        f"/api/v1/events/{draft_event.id}/tiers",
-        json={"name": tier.name, "price": tier.price, "quota": tier.quota},
+    response = await client.patch(
+        f"/api/v1/events/{published_event.id}/tiers/{ticket_tier.id + 1}",
+        json={"price": 1},
         headers=admin_headers,
     )
-    tier_id = created.json()["id"]
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("status", list(EventStatus))
+@pytest.mark.asyncio
+async def test_tier_visibility_depends_on_event_status(
+    client: AsyncClient,
+    status: EventStatus,
+    make_event,
+    make_tier: Callable[..., Awaitable[TicketTier]],
+    admin_headers,
+) -> None:
+    event = await make_event(status=status)
+    tier = await make_tier(event)
 
     public_response = await client.get(
-        f"/api/v1/events/{draft_event.id}/tiers/{tier_id}"
+        f"/api/v1/events/{event.id}/tiers/{tier.id}"
     )
     admin_response = await client.get(
-        f"/api/v1/events/{draft_event.id}/tiers/{tier_id}", headers=admin_headers
+        f"/api/v1/events/{event.id}/tiers/{tier.id}", headers=admin_headers
     )
 
-    assert public_response.status_code == 404
+    assert public_response.status_code == (
+        200 if status == EventStatus.PUBLISHED else 404
+    )
     assert admin_response.status_code == 200

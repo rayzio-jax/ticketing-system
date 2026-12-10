@@ -80,11 +80,13 @@ async def update_tier(
 
 
 async def read_tier(
-    db: AsyncSession, event_id: UUID, tier_id: int, include_draft: bool
+    db: AsyncSession, event_id: UUID, tier_id: int, include_unpublished: bool
 ) -> TicketTier:
-    """Return a tier for an event, hiding draft events from public users."""
+    """Return a tier, hiding tiers of unpublished events from public users."""
     event = await db.get(Event, event_id)
-    if event is None or (event.status == EventStatus.DRAFT and not include_draft):
+    if event is None or (
+        event.status != EventStatus.PUBLISHED and not include_unpublished
+    ):
         raise NotFoundError("Event is not found")
 
     tier = await db.scalar(

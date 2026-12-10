@@ -30,13 +30,15 @@ async def create_event(db: AsyncSession, payload: EventCreate) -> Event:
 
 
 async def read_event_detail(
-    db: AsyncSession, event_id: UUID, include_draft: bool = False
+    db: AsyncSession, event_id: UUID, include_unpublished: bool = False
 ) -> Event:
-    """Return an event and its tiers, optionally including draft events."""
+    """Return an event and its tiers, optionally including unpublished events."""
     event = await db.scalar(
         select(Event).options(selectinload(Event.tiers)).where(Event.id == event_id)
     )
-    if event is None or (event.status != EventStatus.PUBLISHED and not include_draft):
+    if event is None or (
+        event.status != EventStatus.PUBLISHED and not include_unpublished
+    ):
         raise NotFoundError("Event is not found")
     return event
 

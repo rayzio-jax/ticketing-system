@@ -47,19 +47,18 @@ async def create_event(db: DbSession, payload: EventCreate, _admin: AdminUser):
         401: {"model": ErrorResponse, "description": "Invalid or expired token"},
         404: {
             "model": ErrorResponse,
-            "description": "Invalid event id or event is drafted",
+            "description": "Invalid event id or event is not published",
         },
         422: {"model": ErrorResponse, "description": "Invalid event id"},
     },
 )
 async def get_event(db: DbSession, event_id: UUID, user: OptionalUser):
-    """Public endpoint.
+    """Public endpoint for published events; admins can read any event status.
 
-    Anonymous users and customers can only see events
-    that are not in draft. Admins can see any event.
+    Anonymous users and customers can only see published events.
     """
-    include_draft = user is not None and user.role == UserRole.ADMIN
-    return await event_service.read_event_detail(db, event_id, include_draft)
+    include_unpublished = user is not None and user.role == UserRole.ADMIN
+    return await event_service.read_event_detail(db, event_id, include_unpublished)
 
 
 @router.get(
@@ -74,8 +73,7 @@ async def get_event(db: DbSession, event_id: UUID, user: OptionalUser):
     },
 )
 async def get_all_events(db: DbSession, params: Annotated[EventListParams, Query()]):
-    """List events that are not in `draft`, `ended` or `cancelled`.
-    Ordered by `start_at`.
+    """List published events ordered by `start_at`.
 
     Use `next_cursor` from the response as `cursor` to get the next page. When
     `next_cursor` is `null`, there are no more pages. Keep the same `order`

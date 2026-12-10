@@ -78,9 +78,11 @@ async def update_tier(
     },
 )
 async def get_tier(event_id: UUID, tier_id: int, db: DbSession, user: OptionalUser):
-    """Get a single ticket tier of an event. Public endpoint.
+    """Get a tier publicly only when its event is published.
 
-    Tiers of `draft` events are only visible to admins. Everyone else gets `404`.
+    Admins can read tiers regardless of their event's status.
     """
-    include_draft = user is not None and user.role == UserRole.ADMIN
-    return await ticket_tier_service.read_tier(db, event_id, tier_id, include_draft)
+    include_unpublished = user is not None and user.role == UserRole.ADMIN
+    return await ticket_tier_service.read_tier(
+        db, event_id, tier_id, include_unpublished
+    )

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -22,17 +22,17 @@ async def _find_duplicate_booking(db: AsyncSession, user_id: UUID, idem_key: str
 
 
 async def _find_pending_booking(
-    db: AsyncSession, user_id: UUID, tier_id: int
+    db: AsyncSession, user_id: UUID, tier_id: int, *, active_only: bool = True
 ) -> Booking | None:
-    """Find an active pending booking for the same user and ticket tier."""
-    return await db.scalar(
-        select(Booking).where(
-            Booking.user_id == user_id,
-            Booking.tier_id == tier_id,
-            Booking.status == BookingStatus.PENDING,
-            Booking.expires_at > datetime.now(UTC),
-        )
+    """Find a pending booking for the same user and ticket tier."""
+    stmt = select(Booking).where(
+        Booking.user_id == user_id,
+        Booking.tier_id == tier_id,
+        Booking.status == BookingStatus.PENDING,
     )
+    if active_only:
+        stmt = stmt.where(Booking.expires_at > func.now())
+    return await db.scalar(stmt)
 
 
 async def _expire_stale_pending_booking(
@@ -79,11 +79,16 @@ async def create_booking(
         _ensure_same_request(payload, existing)
         return existing
 
-    tier = await db.scalar(
-        select(TicketTier).where(TicketTier.id == payload.tier_id).with_for_update()
-    )
-    if tier is None:
+    row = (
+        await db.execute(
+            select(TicketTier, func.now().label("db_now"))
+            .where(TicketTier.id == payload.tier_id)
+            .with_for_update()
+        )
+    ).first()
+    if row is None:
         raise NotFoundError("Ticket is not found")
+    tier, db_now = row
 
     # Recheck after acquiring the tier lock to serialize concurrent requests.
     existing = await _find_duplicate_booking(db, user_id, idem_key)
@@ -113,8 +118,7 @@ async def create_booking(
         tier_id=tier.id,
         qty=payload.qty,
         total_amount=payload.qty * tier.price,
-        expires_at=datetime.now(UTC)
-        + timedelta(minutes=settings.booking_expire_minutes),
+        expires_at=db_now + timedelta(minutes=settings.booking_expire_minutes),
         idem_key=idem_key,
     )
     db.add(booking)
@@ -126,7 +130,10 @@ async def create_booking(
         if existing is not None:
             _ensure_same_request(payload, existing)
             return existing
-        if await _find_pending_booking(db, user_id, payload.tier_id) is not None:
+        if (
+            await _find_pending_booking(db, user_id, payload.tier_id, active_only=False)
+            is not None
+        ):
             raise ConflictError("There is an existing booking in pending") from None
         raise
     await db.refresh(booking)

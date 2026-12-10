@@ -18,7 +18,7 @@ async def expire_bookings(db: AsyncSession) -> int:
             select(Booking.tier_id)
             .where(
                 Booking.status == BookingStatus.PENDING,
-                Booking.expires_at < func.now(),
+                Booking.expires_at <= func.now(),
             )
             .distinct()
             .order_by(Booking.tier_id)
@@ -43,7 +43,7 @@ async def expire_bookings(db: AsyncSession) -> int:
             .where(
                 Booking.tier_id.in_(due_tier_ids),
                 Booking.status == BookingStatus.PENDING,
-                Booking.expires_at < func.now(),
+                Booking.expires_at <= func.now(),
             )
             .values(status=BookingStatus.EXPIRED)
             .returning(Booking.tier_id, Booking.qty)

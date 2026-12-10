@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -105,9 +105,16 @@ async def create_booking(
     if await _find_pending_booking(db, user_id, payload.tier_id) is not None:
         raise ConflictError("There is an existing booking in pending")
 
-    event = await db.get(Event, tier.event_id)
+    event = await db.scalar(
+        select(Event)
+        .where(Event.id == tier.event_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if event is None or event.status != EventStatus.PUBLISHED:
         raise NotFoundError("Event is not found")
+    if event.start_at <= datetime.now(UTC):
+        raise ConflictError("Cannot book tickets for an event that has already started")
 
     if tier.sold + payload.qty > tier.quota:
         raise ConflictError("Not enough quota available")

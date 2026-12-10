@@ -59,7 +59,12 @@ async def read_all_public_events(
 
 async def update_event(db: AsyncSession, event_id: UUID, payload: EventUpdate) -> Event:
     """Apply allowed partial updates to an event and enforce status transitions."""
-    event = await db.get(Event, event_id)
+    event = await db.scalar(
+        select(Event)
+        .where(Event.id == event_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if event is None:
         raise NotFoundError("Event is not found")
 

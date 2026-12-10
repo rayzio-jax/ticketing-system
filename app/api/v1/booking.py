@@ -26,7 +26,10 @@ router = APIRouter(prefix="/bookings", tags=["bookings"])
         },
         409: {
             "model": ErrorResponse,
-            "description": "Not enough tickets, or key reused with another request",
+            "description": (
+                "Not enough tickets, event has started, or key reused with "
+                "another request"
+            ),
         },
         422: {
             "model": ErrorResponse,

@@ -4,10 +4,13 @@ from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models import Booking, Event, TicketTier, User
 from app.models.booking import BookingStatus
+from app.services import booking_service
 
 
 def _booking_payload(tier_id: int, qty: int = 2) -> dict[str, int]:
@@ -285,9 +288,7 @@ async def test_list_bookings_filters_to_current_user_and_status(
     second_tier = await make_tier(
         published_event, name="Balcony", price=120_000, quota=10
     )
-    paid_booking = await make_booking(
-        customer, ticket_tier, status=BookingStatus.PAID
-    )
+    paid_booking = await make_booking(customer, ticket_tier, status=BookingStatus.PAID)
     await make_booking(customer, second_tier, status=BookingStatus.EXPIRED)
     other_user = await make_user(email="unrelated@example.com")
     await make_booking(other_user, ticket_tier, status=BookingStatus.PAID)
@@ -300,3 +301,99 @@ async def test_list_bookings_filters_to_current_user_and_status(
     assert response.status_code == 200
     assert len(response.json()["data"]) == 1
     assert response.json()["data"][0]["id"] == str(paid_booking.id)
+
+
+@pytest.mark.asyncio
+async def test_create_booking_sets_expires_at_from_db_server_time(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    ticket_tier: TicketTier,
+    customer_headers,
+) -> None:
+    db_now = await db_session.scalar(select(func.now()))
+    assert db_now is not None
+
+    response = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-key-server-time",
+        },
+    )
+
+    assert response.status_code == 201
+    expires_at = datetime.fromisoformat(response.json()["expires_at"])
+    expected = db_now + timedelta(minutes=settings.booking_expire_minutes)
+    assert abs((expires_at - expected).total_seconds()) < 5
+
+
+@pytest.mark.asyncio
+async def test_create_booking_expires_pending_at_exact_db_now_boundary(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    customer: User,
+    ticket_tier: TicketTier,
+    make_booking: Callable[..., Awaitable[Booking]],
+    customer_headers,
+) -> None:
+    db_now = await db_session.scalar(select(func.now()))
+    assert db_now is not None
+    boundary_booking = await make_booking(
+        customer,
+        ticket_tier,
+        expires_at=db_now,
+        idem_key="boundary-expired-booking",
+    )
+
+    response = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-after-boundary",
+        },
+    )
+
+    assert response.status_code == 201
+    await db_session.refresh(boundary_booking)
+    await db_session.refresh(ticket_tier)
+    assert boundary_booking.status == BookingStatus.EXPIRED
+    assert ticket_tier.sold == 2
+
+
+@pytest.mark.asyncio
+async def test_create_booking_integrity_error_fallback_handles_pending_row(
+    client: AsyncClient,
+    customer: User,
+    ticket_tier: TicketTier,
+    make_booking: Callable[..., Awaitable[Booking]],
+    customer_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await make_booking(
+        customer,
+        ticket_tier,
+        expires_at=datetime.now(UTC) - timedelta(minutes=1),
+        idem_key="unexpired-status-row",
+    )
+
+    async def _skip_expire(_db: AsyncSession, _user_id: UUID, _tier_id: int) -> int:
+        return 0
+
+    monkeypatch.setattr(booking_service, "_expire_stale_pending_booking", _skip_expire)
+
+    response = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-integrity-fallback",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "conflict"
+    assert (
+        response.json()["error"]["message"] == "There is an existing booking in pending"
+    )

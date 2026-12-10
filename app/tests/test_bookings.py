@@ -86,6 +86,37 @@ async def test_same_idempotency_key_with_different_payload_conflicts(
 
 
 @pytest.mark.asyncio
+async def test_same_idempotency_key_cannot_be_reused_for_another_tier(
+    client: AsyncClient,
+    published_event: Event,
+    ticket_tier: TicketTier,
+    make_tier: Callable[..., Awaitable[TicketTier]],
+    customer_headers,
+) -> None:
+    other_tier = await make_tier(published_event, name="Balcony")
+    headers = {
+        **customer_headers,
+        "Idempotency-Key": "booking-key-other-tier",
+    }
+
+    first = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id, qty=1),
+        headers=headers,
+    )
+    retry = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(other_tier.id, qty=1),
+        headers=headers,
+    )
+
+    assert first.status_code == 201
+    assert retry.status_code == 409
+    assert ticket_tier.sold == 1
+    assert other_tier.sold == 0
+
+
+@pytest.mark.asyncio
 async def test_different_key_cannot_create_second_pending_booking_for_tier(
     client: AsyncClient,
     ticket_tier: TicketTier,
@@ -111,6 +142,47 @@ async def test_different_key_cannot_create_second_pending_booking_for_tier(
     assert first.status_code == 201
     assert second.status_code == 409
     assert ticket_tier.sold == 2
+
+
+@pytest.mark.asyncio
+async def test_booking_rejects_missing_tier(
+    client: AsyncClient,
+    ticket_tier: TicketTier,
+    customer_headers,
+) -> None:
+    response = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id + 1),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-missing-tier",
+        },
+    )
+
+    assert response.status_code == 404
+    assert ticket_tier.sold == 0
+
+
+@pytest.mark.asyncio
+async def test_booking_rejects_tier_for_unpublished_event(
+    client: AsyncClient,
+    draft_event: Event,
+    make_tier: Callable[..., Awaitable[TicketTier]],
+    customer_headers,
+) -> None:
+    tier = await make_tier(draft_event)
+
+    response = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(tier.id),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-draft-event",
+        },
+    )
+
+    assert response.status_code == 404
+    assert tier.sold == 0
 
 
 @pytest.mark.asyncio

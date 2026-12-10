@@ -135,6 +135,60 @@ async def test_concurrent_retries_with_same_key_create_one_booking(
 
 
 @pytest.mark.asyncio
+async def test_concurrent_same_key_on_different_tiers_returns_conflict(
+    committed_client: AsyncClient,
+    committed_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: MakeUser,
+    make_committed_event: MakeEvent,
+    make_committed_tier: MakeTier,
+    auth_headers: Callable[[UUID], dict[str, str]],
+) -> None:
+    event = await make_committed_event()
+    tier_a = await make_committed_tier(event, name="Tier A", quota=QUOTA)
+    tier_b = await make_committed_tier(event, name="Tier B", quota=QUOTA)
+    user = await make_committed_user()
+    headers = {
+        **auth_headers(user.id),
+        "Idempotency-Key": "concurrent-key-different-tiers",
+    }
+
+    async with committed_session_factory() as lock_session:
+        await lock_session.scalar(
+            select(Event).where(Event.id == event.id).with_for_update()
+        )
+        task_a = asyncio.create_task(
+            committed_client.post(
+                "/api/v1/bookings",
+                json={"tier_id": tier_a.id, "qty": 1},
+                headers=headers,
+            )
+        )
+        task_b = asyncio.create_task(
+            committed_client.post(
+                "/api/v1/bookings",
+                json={"tier_id": tier_b.id, "qty": 1},
+                headers=headers,
+            )
+        )
+        await _wait_for_event_lock_waiters(committed_session_factory, 2)
+        await lock_session.commit()
+
+    results = await asyncio.gather(task_a, task_b, return_exceptions=True)
+    errors = [result for result in results if isinstance(result, Exception)]
+    assert not errors, [repr(error) for error in errors]
+
+    codes = Counter(
+        result.status_code for result in results if isinstance(result, Response)
+    )
+    stock_a = await _stock_report(committed_session_factory, tier_a.id)
+    stock_b = await _stock_report(committed_session_factory, tier_b.id)
+
+    assert codes == Counter({201: 1, 409: 1}), codes
+    assert sum(booked for booked, _ in (stock_a, stock_b)) == 1
+    assert sum(sold for _, sold in (stock_a, stock_b)) == 1
+
+
+@pytest.mark.asyncio
 async def test_concurrent_different_keys_create_only_one_pending_booking(
     committed_client: AsyncClient,
     committed_session_factory: async_sessionmaker[AsyncSession],

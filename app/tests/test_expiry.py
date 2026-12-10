@@ -2,7 +2,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Booking, Event, TicketTier, User
@@ -30,7 +30,8 @@ async def test_expire_bookings_releases_reserved_tickets(
         await make_user(email=f"expiry-user-{index}@example.com")
         for index in range(3)
     ]
-    now = datetime.now(UTC)
+    now = await db_session.scalar(select(func.now()))
+    assert now is not None
     bookings = [
         await make_booking(
             customer,

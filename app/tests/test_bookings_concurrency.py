@@ -228,6 +228,64 @@ async def test_concurrent_different_keys_create_only_one_pending_booking(
     assert booked == sold == 1
 
 
+@pytest.mark.asyncio
+async def test_concurrent_bookings_across_tiers_respect_user_event_limit(
+    committed_client: AsyncClient,
+    committed_session_factory: async_sessionmaker[AsyncSession],
+    make_committed_user: MakeUser,
+    make_committed_event: MakeEvent,
+    make_committed_tier: MakeTier,
+    auth_headers: Callable[[UUID], dict[str, str]],
+) -> None:
+    event = await make_committed_event()
+    tiers = [
+        await make_committed_tier(event, name=f"Tier {index}", quota=10)
+        for index in range(10)
+    ]
+    user = await make_committed_user()
+    headers = auth_headers(user.id)
+
+    results = await asyncio.gather(
+        *(
+            committed_client.post(
+                "/api/v1/bookings",
+                json={"tier_id": tier.id, "qty": 2},
+                headers={
+                    **headers,
+                    "Idempotency-Key": f"concurrent-user-limit-{index}",
+                },
+            )
+            for index, tier in enumerate(tiers)
+        ),
+        return_exceptions=True,
+    )
+    errors = [result for result in results if isinstance(result, Exception)]
+    assert not errors, [repr(error) for error in errors]
+
+    codes = Counter(
+        result.status_code for result in results if isinstance(result, Response)
+    )
+    async with committed_session_factory() as db:
+        booked = await db.scalar(
+            select(func.coalesce(func.sum(Booking.qty), 0))
+            .select_from(Booking)
+            .join(TicketTier, TicketTier.id == Booking.tier_id)
+            .where(
+                Booking.user_id == user.id,
+                TicketTier.event_id == event.id,
+                Booking.status.in_((BookingStatus.PENDING, BookingStatus.PAID)),
+            )
+        )
+        sold = await db.scalar(
+            select(func.coalesce(func.sum(TicketTier.sold), 0)).where(
+                TicketTier.event_id == event.id
+            )
+        )
+
+    assert codes == Counter({201: 5, 409: 5}), codes
+    assert booked == sold == 10
+
+
 async def _active_stock_report(
     session_factory: async_sessionmaker[AsyncSession], tier_id: int
 ) -> tuple[int, int]:

@@ -145,6 +145,88 @@ async def test_different_key_cannot_create_second_pending_booking_for_tier(
 
 
 @pytest.mark.asyncio
+async def test_booking_rejects_quantity_above_per_request_limit(
+    client: AsyncClient,
+    ticket_tier: TicketTier,
+    customer_headers,
+) -> None:
+    response = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id, qty=11),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-over-request-limit",
+        },
+    )
+
+    assert response.status_code == 422
+    assert ticket_tier.sold == 0
+
+
+@pytest.mark.asyncio
+async def test_booking_rejects_total_above_user_event_limit(
+    client: AsyncClient,
+    published_event: Event,
+    ticket_tier: TicketTier,
+    make_tier: Callable[..., Awaitable[TicketTier]],
+    customer_headers,
+) -> None:
+    other_tier = await make_tier(published_event, name="Balcony")
+    headers = {
+        **customer_headers,
+        "Idempotency-Key": "booking-user-event-limit",
+    }
+
+    first = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id, qty=6),
+        headers=headers,
+    )
+    second = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(other_tier.id, qty=5),
+        headers={**customer_headers, "Idempotency-Key": "booking-limit-overflow"},
+    )
+
+    assert first.status_code == 201
+    assert second.status_code == 409
+    assert ticket_tier.sold == 6
+    assert other_tier.sold == 0
+
+
+@pytest.mark.asyncio
+async def test_booking_allows_exact_user_event_limit_across_tiers(
+    client: AsyncClient,
+    published_event: Event,
+    ticket_tier: TicketTier,
+    make_tier: Callable[..., Awaitable[TicketTier]],
+    customer_headers,
+) -> None:
+    other_tier = await make_tier(published_event, name="Balcony")
+
+    first = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(ticket_tier.id, qty=6),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-limit-exact-first",
+        },
+    )
+    second = await client.post(
+        "/api/v1/bookings",
+        json=_booking_payload(other_tier.id, qty=4),
+        headers={
+            **customer_headers,
+            "Idempotency-Key": "booking-limit-exact-second",
+        },
+    )
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert ticket_tier.sold + other_tier.sold == 10
+
+
+@pytest.mark.asyncio
 async def test_booking_rejects_missing_tier(
     client: AsyncClient,
     ticket_tier: TicketTier,
@@ -245,12 +327,14 @@ async def test_booking_rejects_event_that_has_already_started(
 @pytest.mark.asyncio
 async def test_booking_rejects_insufficient_quota(
     client: AsyncClient,
-    ticket_tier: TicketTier,
+    published_event: Event,
+    make_tier: Callable[..., Awaitable[TicketTier]],
     customer_headers,
 ) -> None:
+    tier = await make_tier(published_event, quota=1)
     response = await client.post(
         "/api/v1/bookings",
-        json=_booking_payload(ticket_tier.id, qty=21),
+        json=_booking_payload(tier.id, qty=2),
         headers={
             **customer_headers,
             "Idempotency-Key": "booking-key-overquota",
@@ -258,7 +342,7 @@ async def test_booking_rejects_insufficient_quota(
     )
 
     assert response.status_code == 409
-    assert ticket_tier.sold == 0
+    assert tier.sold == 0
 
 
 @pytest.mark.asyncio

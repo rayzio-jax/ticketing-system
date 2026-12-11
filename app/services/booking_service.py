@@ -14,6 +14,21 @@ from app.models.event import EventStatus
 from app.schemas.booking import BookingListParams, BookingRequest
 
 
+async def _tickets_held(db: AsyncSession, user_id: UUID, event_id: UUID) -> int:
+    """Find the total tickets held by a user"""
+    total = await db.scalar(
+        select(func.coalesce(func.sum(Booking.qty), 0))
+        .select_from(Booking)
+        .join(TicketTier, TicketTier.id == Booking.tier_id)
+        .where(
+            Booking.user_id == user_id,
+            TicketTier.event_id == event_id,
+            Booking.status.in_((BookingStatus.PENDING, BookingStatus.PAID)),
+        )
+    )
+    return int(total or 0)
+
+
 async def _find_duplicate_booking(db: AsyncSession, user_id: UUID, idem_key: str):
     """Find the booking created for this user and idempotency key."""
     return await db.scalar(
@@ -113,11 +128,20 @@ async def create_booking(
     )
     if event is None or event.status != EventStatus.PUBLISHED:
         raise NotFoundError("Event is not found")
-    if event.start_at <= datetime.now(UTC):
+    if event.start_at <= db_now:
         raise ConflictError("Cannot book tickets for an event that has already started")
 
     if tier.sold + payload.qty > tier.quota:
         raise ConflictError("Not enough quota available")
+
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update())
+    held = await _tickets_held(db, user_id, tier.event_id)
+
+    if held + payload.qty > settings.max_booking_per_user:
+        raise ConflictError(
+            f"Limit is {settings.max_booking_per_user} tickets per event, "
+            f"you already hold {held}"
+        )
 
     tier.sold += payload.qty
     booking = Booking(
@@ -128,6 +152,7 @@ async def create_booking(
         expires_at=db_now + timedelta(minutes=settings.booking_expire_minutes),
         idem_key=idem_key,
     )
+
     db.add(booking)
     try:
         await db.commit()

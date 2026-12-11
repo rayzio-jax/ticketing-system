@@ -10,7 +10,7 @@ from app.schemas.pagination import ListParamsSchema
 
 class BookingRequest(BaseModel):
     tier_id: int
-    qty: int = Field(gt=0)
+    qty: int = Field(gt=0, le=10)
 
 
 class BookingListParams(ListParamsSchema):

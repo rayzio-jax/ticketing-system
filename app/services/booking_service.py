@@ -144,11 +144,13 @@ async def create_booking(
         )
 
     tier.sold += payload.qty
+    total_amount = payload.qty * tier.price
     booking = Booking(
         user_id=user_id,
         tier_id=tier.id,
         qty=payload.qty,
-        total_amount=payload.qty * tier.price,
+        total_amount=total_amount,
+        status=BookingStatus.PAID if total_amount == 0 else BookingStatus.PENDING,
         expires_at=db_now + timedelta(minutes=settings.booking_expire_minutes),
         idem_key=idem_key,
     )

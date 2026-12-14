@@ -805,18 +805,6 @@ wheels = [
 ]
 
 [[package]]
-name = "midtransclient"
-version = "1.4.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/38/85/abb72e161da315be01316002dbba26b53dda14a9ca3a78964ba47e69df00/midtransclient-1.4.2.tar.gz", hash = "sha256:0c562af79121d8d915a4bc93f4dca849837e4fbebc9a01c5528575ca6af953ed", size = 20676, upload-time = "2023-10-18T10:52:13.443Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d8/fc/d71ae984d62a854a8f43291df6e18a8e1d0691465aeb4023b5af31e42803/midtransclient-1.4.2-py3-none-any.whl", hash = "sha256:37186bbddbbee078e3efde1b1b1f1a57fc9f52d7fd31b1ddc8b0de14ab7f90d6", size = 22294, upload-time = "2023-10-18T10:52:11.477Z" },
-]
-
-[[package]]
 name = "opentelemetry-api"
 version = "1.45.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1219,12 +1207,12 @@ dependencies = [
     { name = "asyncpg" },
     { name = "email-validator" },
     { name = "fastapi" },
-    { name = "midtransclient" },
     { name = "pwdlib", extra = ["argon2"] },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "xendit-python" },
 ]
 
 [package.dev-dependencies]
@@ -1243,12 +1231,12 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.32.0" },
     { name = "email-validator", specifier = ">=2.3.0" },
     { name = "fastapi", specifier = ">=0.143.0" },
-    { name = "midtransclient", specifier = ">=1.4.2" },
     { name = "pwdlib", extras = ["argon2"], specifier = ">=0.3.1" },
     { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "pyjwt", specifier = ">=2.15.1" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
+    { name = "xendit-python", specifier = ">=7.0.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -1518,4 +1506,16 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2b/bf/3d7c33b8d5e7712a60e0149c017ed50394ec5e8cf72e5cb6a1ffaf11a42d/websockets-17.2-cp315-cp315t-win_amd64.whl", hash = "sha256:315551f4ccedbbf9fd4f7e8bf037a5948c976ade0e919ba5d8f581d465f6f725", size = 218169, upload-time = "2026-10-03T14:56:37.79Z" },
     { url = "https://files.pythonhosted.org/packages/27/57/ab34cc6460c5322e6932750fa5c6c64be89e6ee4e2707d13c4e9d3312b25/websockets-17.2-cp315-cp315t-win_arm64.whl", hash = "sha256:0a6220bdf8d5f11af71251a599092d89ac1d6bfac691c7f5951c5b07953947a0", size = 218089, upload-time = "2026-10-03T14:56:39.427Z" },
     { url = "https://files.pythonhosted.org/packages/8a/58/835cd51934d6780fa586f275b5d9901eead6d81569b4343b3767cdbaae4c/websockets-17.2-py3-none-any.whl", hash = "sha256:6aa59f0ef92e796b2db6f5f26550c4713c0e4036899fadf02f55e2ed4db0b7ae", size = 211883, upload-time = "2026-10-03T14:56:51.898Z" },
+]
+
+[[package]]
+name = "xendit-python"
+version = "7.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ce/1f/1766b58b4bb3cd01afa7b75f33535040eefbe211381a7bba40eb2b3fb079/xendit_python-7.0.0.tar.gz", hash = "sha256:d5bdb6c75e58f5aeb2f4bdb01031abe10a7967e21904e122f91441fffd8ef4e2", size = 213120, upload-time = "2025-05-29T04:07:00.572Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/08/01/5f6c28a65b6a86a86d8a4420229ade8c630e352b3b546e4b822327ffe592/xendit_python-7.0.0-py3-none-any.whl", hash = "sha256:fd3a1f357f1048668c350c3a85df179b867258395ea5bf6638e7a7ddfa3e7142", size = 766578, upload-time = "2025-05-29T04:06:58.214Z" },
 ]

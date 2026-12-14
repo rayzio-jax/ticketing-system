@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     jwt_secret: str
     access_token_expiration_minutes: int
     refresh_token_expiration_days: int
+    midtrans_server_key: str
+    midtrans_client_key: str
 
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

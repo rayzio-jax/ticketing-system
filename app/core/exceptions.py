@@ -32,6 +32,18 @@ class ForbiddenError(AppError):
     message = "You do not have access"
 
 
+class ServiceUnavailableError(AppError):
+    status_code = 503
+    code = "service_unavailable"
+    message = "Required service is not configured"
+
+
+class PaymentProviderError(AppError):
+    status_code = 502
+    code = "payment_provider_error"
+    message = "Payment provider request failed"
+
+
 class InvalidCredentialsError(UnauthorizedError):
     code = "invalid_credentials"
     message = "Invalid email or password"

@@ -40,7 +40,7 @@ class Payment(TimestampMixin, Base):
         Enum(PaymentStatus, name="payment_status", values_callable=enum_values),
         default=PaymentStatus.PENDING,
     )
-    provider_ref: Mapped[str] = mapped_column(String(255))
+    provider_ref: Mapped[str] = mapped_column(String(255), nullable=True)
     idem_key: Mapped[str] = mapped_column(String(255))
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

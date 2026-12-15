@@ -131,7 +131,7 @@ def test_invoice_id_is_stored_as_provider_reference() -> None:
         id=UUID("0c8f4e3e-fb81-4cf8-b493-7cbf69d765a3"),
         amount=125_000,
     )
-    invoice = SimpleNamespace(
+    invoice: Any = SimpleNamespace(
         id="inv-sample",
         external_id=str(payment.id),
         amount=125_000,
@@ -233,23 +233,21 @@ async def test_xendit_callback_is_saved_and_marks_booking_paid(
         booking_id=booking.id,
         amount=booking.total_amount,
         status=PaymentStatus.PENDING,
-        provider_ref="pr-sample-request",
+        provider_ref="invoice-sample",
         idem_key="payment-attempt-webhook",
     )
     db_session.add(payment)
     await db_session.commit()
     await db_session.refresh(payment)
+    external_reference = "invoice_123124123"
     payload = {
-        "event": "payment.capture",
-        "business_id": "sample-business",
-        "data": {
-            "payment_id": "py-sample-payment",
-            "reference_id": str(payment.id),
-            "payment_request_id": payment.provider_ref,
-            "request_amount": payment.amount,
-            "status": "SUCCEEDED",
-            "channel_code": "QRIS",
-        },
+        "id": payment.provider_ref,
+        "external_id": external_reference,
+        "payment_method": "BANK_TRANSFER",
+        "status": "PAID",
+        "amount": payment.amount,
+        "paid_amount": payment.amount,
+        "paid_at": "2026-12-15T12:00:00Z",
     }
 
     response = await client.post(
@@ -262,11 +260,10 @@ async def test_xendit_callback_is_saved_and_marks_booking_paid(
     await db_session.refresh(payment)
     await db_session.refresh(booking)
     assert payment.status == PaymentStatus.SUCCESS
-    assert payment.callback_event == "payment.capture"
     assert payment.callback_data is not None
-    callback_data = payment.callback_data.get("data")
-    assert isinstance(callback_data, dict)
-    assert callback_data.get("payment_id") == "py-sample-payment"
+    assert payment.callback_data.get("status") == "PAID"
+    assert payment.callback_data.get("id") == "invoice-sample"
+    assert payment.callback_data.get("external_id") == external_reference
     assert payment.callback_received_at is not None
     assert booking.status == BookingStatus.PAID
 
@@ -280,15 +277,35 @@ async def test_xendit_callback_rejects_invalid_token(
     response = await client.post(
         "/api/v1/payments/xendit/webhook",
         json={
-            "event": "payment.capture",
-            "data": {
-                "reference_id": "00000000-0000-0000-0000-000000000000",
-                "payment_request_id": "pr-sample-request",
-                "request_amount": 100000,
-                "status": "SUCCEEDED",
-            },
+            "id": "invoice-sample",
+            "external_id": "00000000-0000-0000-0000-000000000000",
+            "payment_method": "BANK_TRANSFER",
+            "status": "PAID",
+            "amount": 100000,
+            "paid_amount": 100000,
+            "paid_at": "2026-12-15T12:00:00Z",
         },
         headers={"x-callback-token": "wrong-token"},
     )
 
     assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_xendit_callback_with_unknown_non_uuid_external_id_returns_not_found(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "xendit_webhook_token", "callback-secret")
+    response = await client.post(
+        "/api/v1/payments/xendit/webhook",
+        json={
+            "id": "invoice-sample",
+            "external_id": "invoice-should-go-in-id",
+            "status": "PAID",
+            "amount": 100000,
+        },
+        headers={"x-callback-token": "callback-secret"},
+    )
+
+    assert response.status_code == 404

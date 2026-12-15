@@ -251,28 +251,51 @@ async def request_payment(
 async def handle_payment_webhook(
     db: AsyncSession, payload: XenditInvoiceCallback
 ) -> None:
-    payment_id = payload.external_id
-    payment_ref = await db.scalar(select(Payment).where(Payment.id == payment_id))
-    if payment_ref is None:
-        raise NotFoundError("Payment not found")
+    payment = await db.scalar(
+        select(Payment)
+        .where(Payment.provider_ref == payload.id)
+        .with_for_update()
+    )
+    if payment is None:
+        try:
+            payment_id = UUID(payload.external_id)
+        except ValueError:
+            raise NotFoundError("Payment not found") from None
+
+        payment = await db.scalar(
+            select(Payment)
+            .where(Payment.id == payment_id)
+            .with_for_update()
+        )
+        if payment is None:
+            raise NotFoundError("Payment not found")
+        if payment.provider_ref and payment.provider_ref != payload.id:
+            raise ConflictError("Xendit invoice reference does not match")
+        payment.provider_ref = payload.id
+
+    try:
+        external_payment_id = UUID(payload.external_id)
+    except ValueError:
+        external_payment_id = None
+    if external_payment_id is not None and external_payment_id != payment.id:
+        raise ConflictError("Xendit external ID does not match this payment")
 
     booking = await db.scalar(
-        select(Booking).where(Booking.id == payment_ref.booking_id).with_for_update()
+        select(Booking)
+        .where(Booking.id == payment.booking_id)
+        .with_for_update()
     )
-    payment = await db.scalar(
-        select(Payment).where(Payment.id == payment_id).with_for_update()
-    )
-    if booking is None or payment is None:
+    if booking is None:
         raise NotFoundError("Payment not found")
     if payment.provider_ref != payload.id:
-        raise ConflictError("Xendit payment request reference does not match")
+        raise ConflictError("Xendit invoice reference does not match")
     if Decimal(str(payload.amount)) != Decimal(payment.amount):
         raise ConflictError("Xendit payment amount does not match")
 
     payment.callback_data = payload.callback_payload()
-    payment.callback_received_at = payload.paid_at
+    payment.callback_received_at = func.now()
 
-    logger.info("Checking callback status and apply it into Payment")
+    logger.info("Applying Xendit invoice callback status")
     await _apply_provider_status(booking, payment, payload.status)
 
     logger.info("Callback processed successfully")

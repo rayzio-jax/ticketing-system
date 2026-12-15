@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -31,30 +31,11 @@ class XenditInvoiceCallback(BaseModel):
 
     id: str
     external_id: str
-    payment_method: str
     status: str
     amount: int
-    paid_amount: int
-    paid_at: datetime
-
-    def callback_payload(self) -> dict[str, Any]:
-        return self.model_dump(mode="json")
-
-
-class XenditPaymentData(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    reference_id: UUID
-    payment_request_id: str
-    status: str
-    request_amount: float
-
-
-class XenditPaymentWebhook(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    event: Literal["payment.capture", "payment.authorization", "payment.failure"]
-    data: XenditPaymentData
+    payment_method: str | None = None
+    paid_amount: int | None = None
+    paid_at: datetime | None = None
 
     def callback_payload(self) -> dict[str, Any]:
         return self.model_dump(mode="json")

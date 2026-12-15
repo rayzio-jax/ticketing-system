@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     Enum,
@@ -41,7 +42,13 @@ class Payment(TimestampMixin, Base):
         default=PaymentStatus.PENDING,
     )
     provider_ref: Mapped[str] = mapped_column(String(255), nullable=True)
+    checkout_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     idem_key: Mapped[str] = mapped_column(String(255))
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    callback_event: Mapped[str | None] = mapped_column(String(64))
+    callback_data: Mapped[dict[str, object] | None] = mapped_column(JSON)
+    callback_received_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
     booking: Mapped["Booking"] = relationship(back_populates="payments")

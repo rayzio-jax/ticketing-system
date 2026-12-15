@@ -45,7 +45,6 @@ class Payment(TimestampMixin, Base):
     checkout_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     idem_key: Mapped[str] = mapped_column(String(255))
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    callback_event: Mapped[str | None] = mapped_column(String(64))
     callback_data: Mapped[dict[str, object] | None] = mapped_column(JSON)
     callback_received_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)

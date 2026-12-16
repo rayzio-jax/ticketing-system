@@ -5,8 +5,9 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Booking, Event, TicketTier, User
+from app.models import Booking, Event, Payment, TicketTier, User
 from app.models.booking import BookingStatus
+from app.models.payment import PaymentStatus
 from app.tasks.expiry import expire_bookings
 
 
@@ -60,10 +61,26 @@ async def test_expire_bookings_releases_reserved_tickets(
             idem_key="active-booking",
         ),
     ]
+    pending_payment = Payment(
+        booking_id=bookings[0].id,
+        amount=bookings[0].total_amount,
+        status=PaymentStatus.PENDING,
+        idem_key="pending-expiry-payment",
+    )
+    successful_payment = Payment(
+        booking_id=bookings[1].id,
+        amount=bookings[1].total_amount,
+        status=PaymentStatus.SUCCESS,
+        idem_key="successful-expiry-payment",
+    )
+    db_session.add_all([pending_payment, successful_payment])
+    await db_session.flush()
 
     expired_count = await expire_bookings(db_session)
 
     assert expired_count == 3
+    assert pending_payment.status == PaymentStatus.FAILED
+    assert successful_payment.status == PaymentStatus.SUCCESS
     await db_session.refresh(ticket_tier)
     await db_session.refresh(second_tier)
     assert ticket_tier.sold == 1

@@ -15,40 +15,6 @@ from app.models.payment import PaymentStatus
 
 
 @pytest.mark.asyncio
-async def test_qris_adapter_uses_sdk_models_and_xendit_idempotency(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.integrations import xendit
-
-    calls: list[dict[str, Any]] = []
-
-    def create_request(**kwargs: Any) -> SimpleNamespace:
-        calls.append(kwargs)
-        return SimpleNamespace(id="pr-sample-request")
-
-    monkeypatch.setattr(
-        xendit.payment_request_api,
-        "create_payment_request",
-        create_request,
-    )
-
-    response = await xendit.create_qris_payment_request(
-        reference_id="0c8f4e3e-fb81-4cf8-b493-7cbf69d765a3",
-        amount=125_000,
-        description="Ticket booking",
-        idempotency_key="0c8f4e3e-fb81-4cf8-b493-7cbf69d765a3",
-    )
-
-    request = calls[0]["payment_request_parameters"]
-    assert response.id == "pr-sample-request"
-    assert calls[0]["idempotency_key"] == "0c8f4e3e-fb81-4cf8-b493-7cbf69d765a3"
-    assert request.amount == 125_000
-    assert str(request.currency) == "IDR"
-    assert str(request.payment_method.type) == "QR_CODE"
-    assert str(request.payment_method.qr_code.channel_code) == "QRIS"
-
-
-@pytest.mark.asyncio
 async def test_payment_link_adapter_uses_invoice_sdk(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -141,7 +107,7 @@ def test_invoice_id_is_stored_as_provider_reference() -> None:
 
 
 @pytest.mark.asyncio
-async def test_payment_retry_returns_existing_pending_xendit_request(
+async def test_payment_retry_returns_existing_pending_payment_link(
     client: AsyncClient,
     make_user: Callable[..., Awaitable[Any]],
     make_event: Callable[..., Awaitable[Any]],
@@ -155,62 +121,58 @@ async def test_payment_retry_returns_existing_pending_xendit_request(
     tier = await make_tier(event)
     booking = await make_booking(user, tier)
     calls = {"create": 0, "get": 0}
-    payment_reference = ""
-    action = SimpleNamespace(
-        action="PRESENT_TO_CUSTOMER",
-        url_type="QR_CODE",
-        method=None,
-        url=None,
-        qr_code="sample-qris-string",
-    )
+    external_id = ""
+    checkout_url = "https://checkout.example/invoice-sample"
 
-    async def create_request(**kwargs: object) -> SimpleNamespace:
-        nonlocal payment_reference
+    async def create_link(**kwargs: object) -> SimpleNamespace:
+        nonlocal external_id
         calls["create"] += 1
-        payment_reference = str(kwargs["reference_id"])
+        external_id = str(kwargs["external_id"])
         return SimpleNamespace(
-            id="pr-sample-request",
-            reference_id=payment_reference,
+            id="invoice-sample",
+            external_id=external_id,
             amount=kwargs["amount"],
-            status="REQUIRES_ACTION",
-            actions=[action],
+            status="PENDING",
+            invoice_url=checkout_url,
         )
 
-    async def get_request(payment_request_id: str) -> SimpleNamespace:
+    async def get_link(invoice_id: str) -> SimpleNamespace:
         calls["get"] += 1
-        assert payment_request_id == "pr-sample-request"
+        assert invoice_id == "invoice-sample"
         return SimpleNamespace(
-            id=payment_request_id,
-            reference_id=payment_reference,
+            id=invoice_id,
+            external_id=external_id,
             amount=booking.total_amount,
-            status="REQUIRES_ACTION",
-            actions=[action],
+            status="PENDING",
+            invoice_url=checkout_url,
         )
 
     monkeypatch.setattr(
-        "app.services.payment_service.xendit.create_qris_payment_request",
-        create_request,
+        "app.services.payment_service.xendit.create_payment_link",
+        create_link,
     )
     monkeypatch.setattr(
-        "app.services.payment_service.xendit.get_payment_request",
-        get_request,
+        "app.services.payment_service.xendit.get_payment_link",
+        get_link,
     )
     headers = auth_headers(user.id)
 
     first = await client.post(
-        f"/api/v1/bookings/{booking.id}/payment",
+        f"/api/v1/bookings/{booking.id}/pay",
         headers={**headers, "Idempotency-Key": "payment-attempt-01"},
     )
     assert first.status_code == 201, first.text
 
     retry = await client.post(
-        f"/api/v1/bookings/{booking.id}/payment",
+        f"/api/v1/bookings/{booking.id}/pay",
         headers={**headers, "Idempotency-Key": "payment-attempt-02"},
     )
     assert retry.status_code == 201, retry.text
     assert retry.json()["id"] == first.json()["id"]
-    assert retry.json()["provider_ref"] == "pr-sample-request"
-    assert retry.json()["actions"][0]["qr_code"] == "sample-qris-string"
+    assert retry.json()["provider_ref"] == "invoice-sample"
+    assert retry.json()["checkout_url"] == checkout_url
+    assert retry.json()["provider_status"] == "PENDING"
+    assert retry.json()["actions"] == []
     assert calls == {"create": 1, "get": 1}
 
 

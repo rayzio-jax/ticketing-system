@@ -70,7 +70,6 @@ def _payment_response(
 def _validate_provider_request(
     payment: Payment, provider_request: XenditInvoice
 ) -> str:
-    logger.info("Validating provider request")
     provider_id = provider_request.id
     reference_id = provider_request.external_id
     amount = provider_request.amount
@@ -89,7 +88,6 @@ async def _apply_provider_status(
     payment: Payment,
     provider_status: str,
 ) -> None:
-    logger.info("Applying provider status to Payment")
     if provider_status in _SUCCESS_PROVIDER_STATUSES:
         payment.status = PaymentStatus.SUCCESS
         payment.paid_at = func.now()
@@ -122,7 +120,6 @@ async def _resume_payment(
     booking: Booking, payment: Payment, now: datetime
 ) -> tuple[Payment, XenditInvoice]:
     if not payment.provider_ref:
-        logger.info("Creating new payment invoice")
         remaining_seconds = _calculate_transaction_expires(now, booking.expires_at)
         provider_request = await xendit.create_payment_link(
             external_id=str(payment.id),
@@ -134,7 +131,6 @@ async def _resume_payment(
             item_quantity=booking.qty,
         )
     else:
-        logger.info("Resuming preivous payment invoice")
         provider_request = await xendit.get_payment_link(payment.provider_ref)
 
     provider_ref = _validate_provider_request(payment, provider_request)
@@ -152,7 +148,6 @@ async def request_payment(
     booking_id: UUID,
     user_id: UUID,
 ) -> PaymentResponse:
-    logger.info("Get Booking & current time info")
     row = (
         await db.execute(
             select(Booking, func.now().label("db_now"))
@@ -164,33 +159,26 @@ async def request_payment(
         raise NotFoundError("Booking not found")
     booking, db_now = row
 
-    logger.info("Check same payment key")
     same_key_payment = await _find_payment_by_key(db, booking_id, idem_key)
     if same_key_payment is not None:
         if same_key_payment.status != PaymentStatus.PENDING:
-            logger.info("Return completed payment")
             return _payment_response(same_key_payment, None)
         same_key_payment, provider_request = await _resume_payment(
             booking, same_key_payment, db_now
         )
         await db.commit()
-        logger.info("Return a previous incomplete payment")
         return _payment_response(same_key_payment, provider_request)
 
-    logger.info("Find pending payment")
     pending_payment = await _find_pending_payment(db, booking_id)
     if pending_payment is not None:
-        logger.info("Fetching previous payment info")
         pending_payment, provider_request = await _resume_payment(
             booking, pending_payment, db_now
         )
         if pending_payment.status == PaymentStatus.PENDING:
             await db.commit()
-            logger.info("Return fetched PENDING payment")
             return _payment_response(pending_payment, provider_request)
         if pending_payment.status == PaymentStatus.SUCCESS:
             await db.commit()
-            logger.info("Return fetched SUCCESS payment")
             return _payment_response(pending_payment, provider_request)
         await db.commit()
 
@@ -201,7 +189,6 @@ async def request_payment(
     if booking.expires_at <= db_now:
         raise ConflictError("Booking has expired")
 
-    logger.info("Initiate Payment object")
     payment = Payment(
         booking_id=booking_id,
         amount=booking.total_amount,
@@ -214,15 +201,12 @@ async def request_payment(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        logger.info("Find payment by key in exception")
         existing = await _find_payment_by_key(db, booking_id, idem_key)
         if existing is not None:
-            logger.info("Return existing payment in exception")
             return _payment_response(existing, None)
         raise
 
     try:
-        logger.info("Begin to initiate Xendit transaction")
         remaining_seconds = _calculate_transaction_expires(db_now, booking.expires_at)
         provider_request = await xendit.create_payment_link(
             external_id=str(payment.id),
@@ -233,25 +217,21 @@ async def request_payment(
             item_name=f"Booking: Tier {booking.tier_id}",
             item_quantity=booking.qty,
         )
-        logger.info("Set Payment data with provider data")
         payment.checkout_url = provider_request.invoice_url
         payment.provider_ref = _validate_provider_request(payment, provider_request)
         await _apply_provider_status(booking, payment, str(provider_request.status))
         await db.commit()
     except (ConflictError, PaymentProviderError):
-        logger.info("Rollback Payment transaction due to exception")
         await db.rollback()
         raise
 
     await db.refresh(payment)
-    logger.info("Return Payment in final")
     return _payment_response(payment, provider_request)
 
 
 async def handle_payment_webhook(
     db: AsyncSession, payload: XenditInvoiceCallback
 ) -> None:
-    logger.info("Start post-payment webhook process")
     payment = await db.scalar(
         select(Payment).where(Payment.provider_ref == payload.id).with_for_update()
     )
@@ -290,8 +270,6 @@ async def handle_payment_webhook(
     payment.callback_data = payload.callback_payload()
     payment.callback_received_at = func.now()
 
-    logger.info("Applying Xendit invoice callback status")
     await _apply_provider_status(booking, payment, payload.status)
 
-    logger.info("Callback processed successfully")
     await db.commit()

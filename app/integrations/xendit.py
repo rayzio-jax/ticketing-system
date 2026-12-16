@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from typing import cast
 
 import xendit
@@ -29,8 +28,6 @@ api_client = xendit.ApiClient()
 invoice_api = InvoiceApi(api_client)
 payment_request_api = PaymentRequestApi(api_client)
 
-logger = logging.getLogger(__name__)
-
 
 async def create_payment_link(
     *,
@@ -44,7 +41,6 @@ async def create_payment_link(
     success_redirect_url: str | None = None,
     failure_redirect_url: str | None = None,
 ) -> XenditInvoice:
-    logger.info("Creating payment link")
     request = cast(
         CreateInvoiceRequest,
         CreateInvoiceRequest(

@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     jwt_secret: str
     access_token_expiration_minutes: int
     refresh_token_expiration_days: int
+    xendit_secret_key: str
+    xendit_webhook_token: str
+    xendit_success_return_url: str | None = None
+    xendit_cancel_return_url: str | None = None
 
 
 settings = Settings()  # pyright: ignore[reportCallIssue]

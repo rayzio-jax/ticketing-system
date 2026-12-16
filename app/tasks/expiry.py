@@ -4,8 +4,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionLocal
-from app.models import Booking, TicketTier
+from app.models import Booking, Payment, TicketTier
 from app.models.booking import BookingStatus
+from app.models.payment import PaymentStatus
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ async def expire_bookings(db: AsyncSession) -> int:
 
     if not due_tier_ids:
         await db.commit()
-        logger.info("No expired booking has resolved")
+        logger.info("No expired payment or booking has resolved")
         return 0
 
     await db.execute(
@@ -37,11 +38,30 @@ async def expire_bookings(db: AsyncSession) -> int:
         .with_for_update()
     )
 
+    due_booking_ids = (
+        await db.scalars(
+            select(Booking.id).where(
+                Booking.tier_id.in_(due_tier_ids),
+                Booking.status == BookingStatus.PENDING,
+                Booking.expires_at <= func.now(),
+            )
+        )
+    ).all()
+
+    await db.execute(
+        update(Payment)
+        .where(
+            Payment.booking_id.in_(due_booking_ids),
+            Payment.status == PaymentStatus.PENDING,
+        )
+        .values(status=PaymentStatus.FAILED)
+    )
+
     expired = (
         await db.execute(
             update(Booking)
             .where(
-                Booking.tier_id.in_(due_tier_ids),
+                Booking.id.in_(due_booking_ids),
                 Booking.status == BookingStatus.PENDING,
                 Booking.expires_at <= func.now(),
             )

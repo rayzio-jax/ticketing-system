@@ -17,7 +17,7 @@ from sqlalchemy import text
 from app.api.deps import DbSession
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, ServiceUnavailableError
 from app.core.logging import setup_logging
 from app.db.session import engine
 from app.tasks.expiry import run_expiry
@@ -137,7 +137,9 @@ async def root():
 # Check that the database connection can execute a basic query.
 @app.get("/health", tags=["health"])
 async def health(db: DbSession):
-    await db.execute(text("SELECT 1"))
+    status = await db.execute(text("SELECT 1"))
+    if status is None:
+        raise ServiceUnavailableError("Database service is offline")
     return {"status": "ok", "db": "connected"}
 
 

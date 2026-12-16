@@ -11,7 +11,7 @@ from app.models.payment import PaymentStatus
 logger = logging.getLogger(__name__)
 
 
-async def expire_bookings(db: AsyncSession) -> None:
+async def expire_bookings(db: AsyncSession) -> int:
     # Identify affected tiers without locking first, then lock TicketTier rows
     # in ascending id order before updating Booking rows to avoid deadlocks.
     due_tier_ids = (
@@ -28,7 +28,8 @@ async def expire_bookings(db: AsyncSession) -> None:
 
     if not due_tier_ids:
         await db.commit()
-        return
+        logger.info("No expired payment or booking has resolved")
+        return 0
 
     await db.execute(
         select(TicketTier.id)
@@ -80,7 +81,11 @@ async def expire_bookings(db: AsyncSession) -> None:
             .values(sold=TicketTier.sold - released[tier_id])
         )
     await db.commit()
-    return
+    if len(expired) > 0:
+        logger.info("Booking resolved: %d`", len(expired))
+    else:
+        logger.info("No expired booking has resolved")
+    return len(expired)
 
 
 async def run_expiry() -> None:

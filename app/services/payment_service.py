@@ -128,7 +128,7 @@ async def _resume_payment(
             external_id=str(payment.id),
             amount=payment.amount,
             description=f"Ticket booking {booking.id}",
-            invoice_duration=remaining_seconds,
+            invoice_duration=float(remaining_seconds),
             item_id=str(booking.id),
             item_name=f"Booking: Tier {booking.tier_id}",
             item_quantity=booking.qty,
@@ -228,7 +228,7 @@ async def request_payment(
             external_id=str(payment.id),
             amount=payment.amount,
             description=f"Ticket booking {booking.id}",
-            invoice_duration=remaining_seconds,
+            invoice_duration=float(remaining_seconds),
             item_id=str(booking.id),
             item_name=f"Booking: Tier {booking.tier_id}",
             item_quantity=booking.qty,
@@ -251,10 +251,9 @@ async def request_payment(
 async def handle_payment_webhook(
     db: AsyncSession, payload: XenditInvoiceCallback
 ) -> None:
+    logger.info("Start post-payment webhook process")
     payment = await db.scalar(
-        select(Payment)
-        .where(Payment.provider_ref == payload.id)
-        .with_for_update()
+        select(Payment).where(Payment.provider_ref == payload.id).with_for_update()
     )
     if payment is None:
         try:
@@ -263,9 +262,7 @@ async def handle_payment_webhook(
             raise NotFoundError("Payment not found") from None
 
         payment = await db.scalar(
-            select(Payment)
-            .where(Payment.id == payment_id)
-            .with_for_update()
+            select(Payment).where(Payment.id == payment_id).with_for_update()
         )
         if payment is None:
             raise NotFoundError("Payment not found")
@@ -281,9 +278,7 @@ async def handle_payment_webhook(
         raise ConflictError("Xendit external ID does not match this payment")
 
     booking = await db.scalar(
-        select(Booking)
-        .where(Booking.id == payment.booking_id)
-        .with_for_update()
+        select(Booking).where(Booking.id == payment.booking_id).with_for_update()
     )
     if booking is None:
         raise NotFoundError("Payment not found")

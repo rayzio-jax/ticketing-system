@@ -40,7 +40,7 @@ async def create_payment_link(
     external_id: str,
     amount: int,
     description: str,
-    invoice_duration: int | None = None,
+    invoice_duration: float | None = None,
     success_redirect_url: str | None = None,
     failure_redirect_url: str | None = None,
 ) -> XenditInvoice:
